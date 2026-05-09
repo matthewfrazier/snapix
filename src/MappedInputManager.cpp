@@ -105,13 +105,34 @@ bool MappedInputManager::wasReleased(const Button button) const {
 #ifdef XTENIA_DEV_HARNESS
 void MappedInputManager::injectSyntheticPress(const Button button) {
   synthPressed_ |= static_cast<uint16_t>(1u << static_cast<int>(button));
+  const int idx = static_cast<int>(button);
+  if (idx >= 0 && idx < 9) synthState_[idx] = 1;  // press pending → release pending → idle
 }
 void MappedInputManager::injectSyntheticRelease(const Button button) {
   synthReleased_ |= static_cast<uint16_t>(1u << static_cast<int>(button));
+  const int idx = static_cast<int>(button);
+  if (idx >= 0 && idx < 9) synthState_[idx] = 2;  // skip ahead to release pending
 }
 #endif
 
-bool MappedInputManager::isPressed(const Button button) const { return inputManager.isPressed(mapButton(button)); }
+bool MappedInputManager::isPressed(const Button button) const {
+#ifdef XTENIA_DEV_HARNESS
+  const int idx = static_cast<int>(button);
+  if (idx >= 0 && idx < 9) {
+    if (synthState_[idx] == 1) {
+      // Synthetic press: report down for one poll cycle, then schedule release.
+      synthState_[idx] = 2;
+      return true;
+    }
+    if (synthState_[idx] == 2) {
+      // Synthetic release cycle complete; defer back to hardware next time.
+      synthState_[idx] = 0;
+      return false;
+    }
+  }
+#endif
+  return inputManager.isPressed(mapButton(button));
+}
 
 bool MappedInputManager::wasAnyPressed() const { return inputManager.wasAnyPressed(); }
 

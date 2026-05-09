@@ -55,6 +55,7 @@ struct Theme {
   int readerFontId;
   int readerFontIdMedium;
   int readerFontIdLarge;
+  int readerFontIdXLarge;
 
   // External font family names (empty = use builtin)
   char statusFontFamily[32];
@@ -62,6 +63,7 @@ struct Theme {
   char readerFontFamilySmall[32];
   char readerFontFamilyMedium[32];
   char readerFontFamilyLarge[32];
+  char readerFontFamilyXLarge[32];
 };
 
 /**
@@ -96,11 +98,13 @@ inline Theme getBuiltinLightTheme() {
   theme.readerFontId = READER_FONT_ID;
   theme.readerFontIdMedium = READER_FONT_ID_MEDIUM;
   theme.readerFontIdLarge = READER_FONT_ID_LARGE;
+  theme.readerFontIdXLarge = READER_FONT_ID_XLARGE;
   theme.statusFontFamily[0] = '\0';
   theme.readerFontFamilyXSmall[0] = '\0';
   theme.readerFontFamilySmall[0] = '\0';
   theme.readerFontFamilyMedium[0] = '\0';
   theme.readerFontFamilyLarge[0] = '\0';
+  theme.readerFontFamilyXLarge[0] = '\0';
   return theme;
 }
 
@@ -136,11 +140,13 @@ inline Theme getBuiltinDarkTheme() {
   theme.readerFontId = READER_FONT_ID;
   theme.readerFontIdMedium = READER_FONT_ID_MEDIUM;
   theme.readerFontIdLarge = READER_FONT_ID_LARGE;
+  theme.readerFontIdXLarge = READER_FONT_ID_XLARGE;
   theme.statusFontFamily[0] = '\0';
   theme.readerFontFamilyXSmall[0] = '\0';
   theme.readerFontFamilySmall[0] = '\0';
   theme.readerFontFamilyMedium[0] = '\0';
   theme.readerFontFamilyLarge[0] = '\0';
+  theme.readerFontFamilyXLarge[0] = '\0';
   return theme;
 }
 
@@ -160,6 +166,9 @@ inline Theme getBuiltinMonoTheme() {
   theme.readerFontId = JETBRAINS_MONO_11_FONT_ID;
   theme.readerFontIdMedium = JETBRAINS_MONO_12_FONT_ID;
   theme.readerFontIdLarge = JETBRAINS_MONO_13_FONT_ID;
+  // No JetBrains Mono 14pt baked in; XLarge falls back to the body XLarge
+  // (Lexend Deca 20pt). Mono themes lose typeface consistency at XLarge.
+  theme.readerFontIdXLarge = READER_FONT_ID_XLARGE;
   // jetbrains_mono_5 status font: ascender 11, descender -4 → text height 15.
   // reserved = textHeight - 1 = 14; offset = 4 (small breathing above text).
   // text bottom Y = 800 − (3+14) − 2 + 4 + 15 = 800 (touches screen edge).
@@ -167,26 +176,6 @@ inline Theme getBuiltinMonoTheme() {
   theme.statusBarReservedHeight = 14;
   // Lift body text by 5 px (default top margin 9 → 5) so glyph ascenders
   // sit closer to the top bezel.  Floor at 2 px is enforced in the viewport.
-  theme.readerMarginTopReduction = 5;
-  return theme;
-}
-
-/**
- * "PT Mono" — geometric monospace by ParaType, optimised for Cyrillic.
- * Status bar offset: small14 height 28, pt_mono_4 height 10, offset = 18.
- */
-inline Theme getBuiltinPtMonoTheme() {
-  Theme theme = getBuiltinLightTheme();
-  strncpy(theme.displayName, "PT Mono", sizeof(theme.displayName));
-  theme.statusFontId = PT_MONO_5_FONT_ID;
-  theme.readerFontIdXSmall = PT_MONO_10_FONT_ID;
-  theme.readerFontId = PT_MONO_11_FONT_ID;
-  theme.readerFontIdMedium = PT_MONO_12_FONT_ID;
-  theme.readerFontIdLarge = PT_MONO_13_FONT_ID;
-  // pt_mono_5 status font: ascender 10, descender -3 → text height 13.
-  // reserved = 12; offset = 4 → text bottom at screenH.
-  theme.statusBarOffsetY = 4;
-  theme.statusBarReservedHeight = 12;
   theme.readerMarginTopReduction = 5;
   return theme;
 }
@@ -203,6 +192,7 @@ inline Theme getBuiltinIbmPlexMonoTheme() {
   theme.readerFontId = IBM_PLEX_MONO_11_FONT_ID;
   theme.readerFontIdMedium = IBM_PLEX_MONO_12_FONT_ID;
   theme.readerFontIdLarge = IBM_PLEX_MONO_13_FONT_ID;
+  theme.readerFontIdXLarge = READER_FONT_ID_XLARGE;
   // ibm_plex_mono_5 status font: ascender 11, descender -3 → text height 14.
   // reserved = 13; offset = 4 → text bottom at screenH.
   theme.statusBarOffsetY = 4;
@@ -223,6 +213,7 @@ inline Theme getBuiltinLiterataTheme() {
   theme.readerFontId = LITERATA_11_FONT_ID;
   theme.readerFontIdMedium = LITERATA_12_FONT_ID;
   theme.readerFontIdLarge = LITERATA_13_FONT_ID;
+  theme.readerFontIdXLarge = READER_FONT_ID_XLARGE;
   // literata_5 status font: ascender 13, descender -4 → text height 17.
   // reserved = 16; offset = 4 → text bottom at screenH.
   theme.statusBarOffsetY = 4;
@@ -235,6 +226,5 @@ inline Theme getBuiltinLiterataTheme() {
 #define BUILTIN_LIGHT_THEME getBuiltinLightTheme()
 #define BUILTIN_DARK_THEME getBuiltinDarkTheme()
 #define BUILTIN_MONO_THEME getBuiltinMonoTheme()
-#define BUILTIN_PT_MONO_THEME getBuiltinPtMonoTheme()
 #define BUILTIN_IBM_PLEX_MONO_THEME getBuiltinIbmPlexMonoTheme()
 #define BUILTIN_LITERATA_THEME getBuiltinLiterataTheme()

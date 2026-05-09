@@ -28,6 +28,7 @@
 #include <builtinFonts/reader_large_2b.h>
 #include <builtinFonts/reader_large_bold_2b.h>
 #include <builtinFonts/reader_large_italic_2b.h>
+#include <builtinFonts/reader_xlarge_2b.h>
 #include <builtinFonts/small14.h>
 #include <builtinFonts/ui_12.h>
 #include <builtinFonts/ui_bold_12.h>
@@ -42,12 +43,6 @@
 #include <builtinFonts/jetbrains_mono_12_2b.h>
 #include <builtinFonts/jetbrains_mono_13_2b.h>
 // PT Mono (ParaType, OFL 1.1) — geometric monospace optimised for Cyrillic.
-#include <builtinFonts/pt_mono_4_2b.h>
-#include <builtinFonts/pt_mono_5_2b.h>
-#include <builtinFonts/pt_mono_10_2b.h>
-#include <builtinFonts/pt_mono_11_2b.h>
-#include <builtinFonts/pt_mono_12_2b.h>
-#include <builtinFonts/pt_mono_13_2b.h>
 // IBM Plex Mono (IBM, OFL 1.1) — humanist monospace.
 #include <builtinFonts/ibm_plex_mono_4_2b.h>
 #include <builtinFonts/ibm_plex_mono_5_2b.h>
@@ -186,36 +181,6 @@ static EpdFontFamily& jetbrainsMono13Family() {
   return f;
 }
 
-static EpdFontFamily& ptMono4Family() {
-  static EpdFont r(&pt_mono_4_2b);
-  static EpdFontFamily f(&r);
-  return f;
-}
-static EpdFontFamily& ptMono5Family() {
-  static EpdFont r(&pt_mono_5_2b);
-  static EpdFontFamily f(&r);
-  return f;
-}
-static EpdFontFamily& ptMono10Family() {
-  static EpdFont r(&pt_mono_10_2b);
-  static EpdFontFamily f(&r);
-  return f;
-}
-static EpdFontFamily& ptMono11Family() {
-  static EpdFont r(&pt_mono_11_2b);
-  static EpdFontFamily f(&r);
-  return f;
-}
-static EpdFontFamily& ptMono12Family() {
-  static EpdFont r(&pt_mono_12_2b);
-  static EpdFontFamily f(&r);
-  return f;
-}
-static EpdFontFamily& ptMono13Family() {
-  static EpdFont r(&pt_mono_13_2b);
-  static EpdFontFamily f(&r);
-  return f;
-}
 
 static EpdFontFamily& ibmPlexMono4Family() {
   static EpdFont r(&ibm_plex_mono_4_2b);
@@ -295,6 +260,14 @@ static EpdFontFamily& readerFontFamilySmall() {
 static EpdFontFamily& readerFontFamilyMedium() {
   static EpdFont r(&reader_medium_2b), b(&reader_medium_bold_2b), i(&reader_medium_italic_2b);
   static EpdFontFamily f(&r, &b, &i, &b);
+  return f;
+}
+static EpdFontFamily& readerFontFamilyXLarge() {
+  // XLarge ships regular only (Lexend Deca 20pt). Bold and italic re-use
+  // the regular bitmap — emphasis becomes invisible at XLarge but the
+  // typeface is consistent across sizes for the body text.
+  static EpdFont r(&reader_xlarge_2b);
+  static EpdFontFamily f(&r, &r, &r);
   return f;
 }
 static EpdFontFamily& readerFontFamilyLarge() {
@@ -424,6 +397,9 @@ void setupReaderFontForSize(snapix::Settings::FontSize fontSize) {
     case snapix::Settings::FontLarge:
       renderer.insertFont(READER_FONT_ID_LARGE, readerFontFamilyLarge());
       break;
+    case snapix::Settings::FontXLarge:
+      renderer.insertFont(READER_FONT_ID_XLARGE, readerFontFamilyXLarge());
+      break;
     default:  // FontSmall
       renderer.insertFont(READER_FONT_ID, readerFontFamilySmall());
       break;
@@ -443,6 +419,7 @@ void setupDisplayAndFonts(bool allReaderSizes = true, bool preservePanelState = 
     renderer.insertFont(READER_FONT_ID, readerFontFamilySmall());
     renderer.insertFont(READER_FONT_ID_MEDIUM, readerFontFamilyMedium());
     renderer.insertFont(READER_FONT_ID_LARGE, readerFontFamilyLarge());
+    renderer.insertFont(READER_FONT_ID_XLARGE, readerFontFamilyXLarge());
   } else {
     setupReaderFontForSize(static_cast<snapix::Settings::FontSize>(snapix::core.settings.fontSize));
   }
@@ -466,18 +443,6 @@ void setupDisplayAndFonts(bool allReaderSizes = true, bool preservePanelState = 
   renderer.excludeExternalFont(JETBRAINS_MONO_13_FONT_ID);
   // PT Mono / IBM Plex Mono / Literata — same registration pattern as
   // JetBrains Mono.  Each is selectable via its own builtin theme.
-  renderer.insertFont(PT_MONO_4_FONT_ID, ptMono4Family());
-  renderer.insertFont(PT_MONO_5_FONT_ID, ptMono5Family());
-  renderer.insertFont(PT_MONO_10_FONT_ID, ptMono10Family());
-  renderer.insertFont(PT_MONO_11_FONT_ID, ptMono11Family());
-  renderer.insertFont(PT_MONO_12_FONT_ID, ptMono12Family());
-  renderer.insertFont(PT_MONO_13_FONT_ID, ptMono13Family());
-  renderer.excludeExternalFont(PT_MONO_4_FONT_ID);
-  renderer.excludeExternalFont(PT_MONO_5_FONT_ID);
-  renderer.excludeExternalFont(PT_MONO_10_FONT_ID);
-  renderer.excludeExternalFont(PT_MONO_11_FONT_ID);
-  renderer.excludeExternalFont(PT_MONO_12_FONT_ID);
-  renderer.excludeExternalFont(PT_MONO_13_FONT_ID);
   renderer.insertFont(IBM_PLEX_MONO_4_FONT_ID, ibmPlexMono4Family());
   renderer.insertFont(IBM_PLEX_MONO_5_FONT_ID, ibmPlexMono5Family());
   renderer.insertFont(IBM_PLEX_MONO_10_FONT_ID, ibmPlexMono10Family());
@@ -585,6 +550,11 @@ void applyThemeFonts() {
       targetFontId = &theme.readerFontIdLarge;
       globalBuiltinFontId = READER_FONT_ID_LARGE;
       break;
+    case snapix::Settings::FontXLarge:
+      fontFamilyName = theme.readerFontFamilyXLarge;
+      targetFontId = &theme.readerFontIdXLarge;
+      globalBuiltinFontId = READER_FONT_ID_XLARGE;
+      break;
     default:  // FontSmall
       fontFamilyName = theme.readerFontFamilySmall;
       targetFontId = &theme.readerFontId;
@@ -643,6 +613,105 @@ bool earlyInit() {
     xtenia::harness().emitFrame(d->getFrameBuffer(), EInkDisplay::BUFFER_SIZE,
                                 EInkDisplay::DISPLAY_WIDTH, EInkDisplay::DISPLAY_HEIGHT, 0);
   }, &einkDisplay);
+  // Write-file callback: lets the host push files onto SD over USB-CDC
+  // without needing WiFi. Used to upload custom fonts / themes for SD-streaming.
+  xtenia::harness().setFileReadCallback(
+      [](const char* path, Stream* tx, void* /*user*/) -> bool {
+        FsFile f = SdMan.open(path, O_RDONLY);
+        if (!f) {
+          tx->printf("L: read_diag open-failed path=%s\n", path);
+          return false;
+        }
+        uint32_t fsize = (uint32_t)f.size();
+        tx->printf("R_FILE: path=%s size=%lu\n", path, (unsigned long)fsize);
+        constexpr size_t kChunk = 256;
+        uint8_t buf[kChunk];
+        uint32_t sent = 0;
+        while (sent < fsize) {
+          int n = f.read(buf, kChunk);
+          if (n <= 0) {
+            f.close();
+            tx->print("\n");
+            return false;
+          }
+          tx->write(buf, n);
+          sent += n;
+        }
+        f.close();
+        tx->print("\n");
+        return true;
+      });
+  xtenia::harness().setFileListCallback(
+      [](const char* path, Stream* tx, void* /*user*/) -> bool {
+        FsFile dir = SdMan.open(path);
+        if (!dir || !dir.isDirectory()) {
+          tx->printf("L: ls_diag not-a-dir path=%s\n", path);
+          return false;
+        }
+        FsFile entry;
+        while (entry.openNext(&dir, O_RDONLY)) {
+          char name[64];
+          entry.getName(name, sizeof(name));
+          uint32_t sz = entry.isDirectory() ? 0 : (uint32_t)entry.size();
+          tx->printf("L: ls_entry name=%s size=%lu type=%s\n",
+                     name, (unsigned long)sz,
+                     entry.isDirectory() ? "dir" : "file");
+          entry.close();
+        }
+        dir.close();
+        return true;
+      });
+  xtenia::harness().setFileWriteCallback(
+      [](const char* path, uint32_t fsize, Stream* tx, void* /*user*/) -> bool {
+        // Ensure parent directory exists.
+        const char* lastSlash = strrchr(path, '/');
+        if (lastSlash && lastSlash != path) {
+          char dir[160];
+          size_t dlen = (size_t)(lastSlash - path);
+          if (dlen >= sizeof(dir)) {
+            tx->printf("L: write_diag path-too-long\n");
+            return false;
+          }
+          memcpy(dir, path, dlen);
+          dir[dlen] = '\0';
+          SdMan.ensureDirectoryExists(dir);
+        }
+        FsFile f = SdMan.open(path, O_WRONLY | O_CREAT | O_TRUNC);
+        if (!f) {
+          tx->printf("L: write_diag open-failed path=%s\n", path);
+          return false;
+        }
+        // 256 B chunks fit comfortably on the FreeRTOS task stack and match
+        // the ESP32-C3 HWCDC RX buffer size. Avoids the 1 KB DRAM static
+        // that the verbose build used.
+        constexpr size_t kChunk = 256;
+        uint8_t buf[kChunk];
+        // Stream::setTimeout governs readBytes; default is 1000 ms.
+        // Bump to 5000 ms so a single chunk has enough budget on slow USB.
+        tx->setTimeout(5000);
+        uint32_t got = 0;
+        while (got < fsize) {
+          size_t need = (fsize - got > kChunk) ? kChunk : (size_t)(fsize - got);
+          size_t n = tx->readBytes(buf, need);
+          if (n != need) {
+            tx->printf("L: write_diag short-read got=%u/%u total=%lu/%lu\n",
+                       (unsigned)n, (unsigned)need,
+                       (unsigned long)(got + n), (unsigned long)fsize);
+            f.close();
+            return false;
+          }
+          size_t w = f.write(buf, n);
+          if (w != n) {
+            tx->printf("L: write_diag short-write w=%u/%u\n",
+                       (unsigned)w, (unsigned)n);
+            f.close();
+            return false;
+          }
+          got += n;
+        }
+        f.close();
+        return true;
+      });
 #endif
 
   inputManager.begin();
@@ -953,6 +1022,10 @@ void loop() {
       mappedInputManager.injectSyntheticRelease(_xth_btn);
     }
   }
+  // Keepalive: resetting the idle timer every loop iteration suppresses
+  // snapix's auto-sleep so dev sessions don't drop USB-CDC mid-flow.
+  // Same precedent used elsewhere when WiFi is connected.
+  snapix::core.input.resetIdleTimer();
 #endif
 
   inputManager.update();

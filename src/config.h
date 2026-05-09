@@ -41,6 +41,16 @@
 #define READER_FONT_ID_LARGE 1574539415
 
 /**
+ * XLarge reader font (Lexend Deca 20pt, regular only — bold/italic intentionally
+ * not bundled to keep within the 6.4 MB OTA partition; emphasis at XLarge falls
+ * back to the regular glyph).  Generated with:
+ *  ruby -rdigest -e 'puts [
+ *    "./lib/EpdFont/builtinFonts/reader_xlarge_2b.h",
+ *  ].map{|f| Digest::SHA256.hexdigest(File.read(f)).to_i(16) }.sum % (2 ** 32) - (2 ** 31)'
+ */
+#define READER_FONT_ID_XLARGE 1098700563
+
+/**
  * Generated with:
  *  ruby -rdigest -e 'puts [
  *    "./lib/EpdFont/builtinFonts/ui_12.h",
@@ -69,15 +79,6 @@
 #define JETBRAINS_MONO_11_FONT_ID 1652182926
 #define JETBRAINS_MONO_12_FONT_ID 419397466
 #define JETBRAINS_MONO_13_FONT_ID 2006126113
-
-// Embedded "PT Mono" — ParaType Ltd. derivative, 5 sizes, regular only.
-// SIL OFL 1.1; see scripts/pt-mono/OFL.txt.
-#define PT_MONO_4_FONT_ID         394929841
-#define PT_MONO_5_FONT_ID         (-1891215988)
-#define PT_MONO_10_FONT_ID        (-169993709)
-#define PT_MONO_11_FONT_ID        1597081734
-#define PT_MONO_12_FONT_ID        1746552986
-#define PT_MONO_13_FONT_ID        (-1556258063)
 
 // Embedded "IBM Plex Mono" — IBM Corp. (Mike Abbink, Bold Monday) derivative.
 // SIL OFL 1.1; see scripts/ibm-plex-mono/OFL.txt.

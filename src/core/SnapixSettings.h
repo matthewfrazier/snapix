@@ -30,7 +30,7 @@ struct Settings {
   };
 
   // Reader font size
-  enum FontSize : uint8_t { FontXSmall = 0, FontSmall = 1, FontMedium = 2, FontLarge = 3 };
+  enum FontSize : uint8_t { FontXSmall = 0, FontSmall = 1, FontMedium = 2, FontLarge = 3, FontXLarge = 4 };
 
   // Side button layout
   enum SideButtonLayout : uint8_t { PrevNext = 0, NextPrev = 1 };

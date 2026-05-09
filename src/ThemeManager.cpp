@@ -40,8 +40,6 @@ bool ThemeManager::loadTheme(const char* name) {
     applyDarkTheme();
   } else if (strcmp(name, "mono") == 0) {
     applyMonoTheme();
-  } else if (strcmp(name, "pt-mono") == 0) {
-    applyPtMonoTheme();
   } else if (strcmp(name, "ibm-plex-mono") == 0) {
     applyIbmPlexMonoTheme();
   } else if (strcmp(name, "literata") == 0) {
@@ -141,6 +139,9 @@ bool ThemeManager::loadFromFileToTheme(const char* path, Theme& theme) {
       } else if (strcmp(key, "reader_font_large") == 0) {
         strncpy(theme.readerFontFamilyLarge, value, sizeof(theme.readerFontFamilyLarge) - 1);
         theme.readerFontFamilyLarge[sizeof(theme.readerFontFamilyLarge) - 1] = '\0';
+      } else if (strcmp(key, "reader_font_xlarge") == 0) {
+        strncpy(theme.readerFontFamilyXLarge, value, sizeof(theme.readerFontFamilyXLarge) - 1);
+        theme.readerFontFamilyXLarge[sizeof(theme.readerFontFamilyXLarge) - 1] = '\0';
       }
     }
 
@@ -225,6 +226,7 @@ bool ThemeManager::saveToFile(const char* path, const Theme& theme) {
   file.printf("reader_font_small = %s\n", theme.readerFontFamilySmall);
   file.printf("reader_font_medium = %s\n", theme.readerFontFamilyMedium);
   file.printf("reader_font_large = %s\n", theme.readerFontFamilyLarge);
+  file.printf("reader_font_xlarge = %s\n", theme.readerFontFamilyXLarge);
 
   file.close();
   return true;
@@ -243,11 +245,6 @@ void ThemeManager::applyDarkTheme() {
 void ThemeManager::applyMonoTheme() {
   activeTheme = BUILTIN_MONO_THEME;
   strncpy(themeName, "mono", sizeof(themeName));
-}
-
-void ThemeManager::applyPtMonoTheme() {
-  activeTheme = BUILTIN_PT_MONO_THEME;
-  strncpy(themeName, "pt-mono", sizeof(themeName));
 }
 
 void ThemeManager::applyIbmPlexMonoTheme() {
@@ -278,13 +275,11 @@ std::vector<std::string> ThemeManager::listAvailableThemes(bool forceRefresh) {
   themes.push_back("light");
   themes.push_back("dark");
   themes.push_back("mono");
-  themes.push_back("pt-mono");
   themes.push_back("ibm-plex-mono");
   themes.push_back("literata");
   themeCache["light"] = BUILTIN_LIGHT_THEME;
   themeCache["dark"] = BUILTIN_DARK_THEME;
   themeCache["mono"] = BUILTIN_MONO_THEME;
-  themeCache["pt-mono"] = BUILTIN_PT_MONO_THEME;
   themeCache["ibm-plex-mono"] = BUILTIN_IBM_PLEX_MONO_THEME;
   themeCache["literata"] = BUILTIN_LITERATA_THEME;
 

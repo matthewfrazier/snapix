@@ -216,6 +216,10 @@ int Settings::getReaderFontId(const Theme& theme) const {
       const int builtin = (theme.readerFontIdLarge != 0) ? theme.readerFontIdLarge : READER_FONT_ID_LARGE;
       return FONT_MANAGER.getReaderFontId(theme.readerFontFamilyLarge, builtin);
     }
+    case FontXLarge: {
+      const int builtin = (theme.readerFontIdXLarge != 0) ? theme.readerFontIdXLarge : READER_FONT_ID_XLARGE;
+      return FONT_MANAGER.getReaderFontId(theme.readerFontFamilyXLarge, builtin);
+    }
     default: {  // FontSmall
       const int builtin = (theme.readerFontId != 0) ? theme.readerFontId : READER_FONT_ID;
       return FONT_MANAGER.getReaderFontId(theme.readerFontFamilySmall, builtin);
@@ -231,6 +235,8 @@ const char* Settings::getReaderFontFamily(const Theme& theme) const {
       return theme.readerFontFamilyMedium;
     case FontLarge:
       return theme.readerFontFamilyLarge;
+    case FontXLarge:
+      return theme.readerFontFamilyXLarge;
     default:
       return theme.readerFontFamilySmall;
   }

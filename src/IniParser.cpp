@@ -183,7 +183,20 @@ uint8_t IniParser::parseColor(const char* value, uint8_t defaultValue) {
   if (strcasecmp(value, "black") == 0) return 0x00;
   if (strcasecmp(value, "white") == 0) return 0xFF;
 
-  // Try numeric
+  // Hex prefix path: parseInt is base-10 and would silently coerce "0xFF"
+  // to 0 (only the leading '0' parses, "x..." is rejected). Detect 0x/0X
+  // explicitly and parse base-16. parseInt itself stays base-10 to avoid
+  // unintentional octal regressions on layout values like "09".
+  if (value[0] == '0' && (value[1] == 'x' || value[1] == 'X')) {
+    char* end;
+    long h = strtol(value + 2, &end, 16);
+    if (end != value + 2 && h >= 0 && h <= 255) {
+      return static_cast<uint8_t>(h);
+    }
+    return defaultValue;
+  }
+
+  // Try numeric (decimal)
   int num = parseInt(value, -1);
   if (num >= 0 && num <= 255) {
     return static_cast<uint8_t>(num);

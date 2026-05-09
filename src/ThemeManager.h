@@ -67,9 +67,6 @@ class ThemeManager {
    */
   void applyMonoTheme();
 
-  /** Apply builtin "PT Mono" theme (ParaType, OFL 1.1). */
-  void applyPtMonoTheme();
-
   /** Apply builtin "IBM Plex Mono" theme (IBM, OFL 1.1). */
   void applyIbmPlexMonoTheme();
 
