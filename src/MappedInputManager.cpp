@@ -80,9 +80,36 @@ decltype(InputManager::BTN_BACK) MappedInputManager::mapButton(const Button butt
   return InputManager::BTN_BACK;
 }
 
-bool MappedInputManager::wasPressed(const Button button) const { return inputManager.wasPressed(mapButton(button)); }
+bool MappedInputManager::wasPressed(const Button button) const {
+#ifdef XTENIA_DEV_HARNESS
+  const uint16_t mask = static_cast<uint16_t>(1u << static_cast<int>(button));
+  if (synthPressed_ & mask) {
+    synthPressed_ &= static_cast<uint16_t>(~mask);
+    return true;
+  }
+#endif
+  return inputManager.wasPressed(mapButton(button));
+}
 
-bool MappedInputManager::wasReleased(const Button button) const { return inputManager.wasReleased(mapButton(button)); }
+bool MappedInputManager::wasReleased(const Button button) const {
+#ifdef XTENIA_DEV_HARNESS
+  const uint16_t mask = static_cast<uint16_t>(1u << static_cast<int>(button));
+  if (synthReleased_ & mask) {
+    synthReleased_ &= static_cast<uint16_t>(~mask);
+    return true;
+  }
+#endif
+  return inputManager.wasReleased(mapButton(button));
+}
+
+#ifdef XTENIA_DEV_HARNESS
+void MappedInputManager::injectSyntheticPress(const Button button) {
+  synthPressed_ |= static_cast<uint16_t>(1u << static_cast<int>(button));
+}
+void MappedInputManager::injectSyntheticRelease(const Button button) {
+  synthReleased_ |= static_cast<uint16_t>(1u << static_cast<int>(button));
+}
+#endif
 
 bool MappedInputManager::isPressed(const Button button) const { return inputManager.isPressed(mapButton(button)); }
 

@@ -6,6 +6,9 @@
 #include <JpegToBmpConverter.h>  // v2.0.63: warmup() pre-allocates JPEGDEC+arena from setup()
 #include <LittleFS.h>  // Must be before SdFat includes to avoid FILE_READ/FILE_WRITE redefinition
 #include <SDCardManager.h>
+#ifdef XTENIA_DEV_HARNESS
+#include <XteniaDevHarness.h>
+#endif
 #include <SPI.h>
 #include <builtinFonts/reader_2b.h>
 #include <builtinFonts/reader_bold_2b.h>
@@ -633,6 +636,15 @@ bool earlyInit() {
   }
 #endif
 
+#ifdef XTENIA_DEV_HARNESS
+  xtenia::harness().begin(&logSerial);
+  xtenia::harness().setFbDumpCallback([](void* user) {
+    auto* d = static_cast<EInkDisplay*>(user);
+    xtenia::harness().emitFrame(d->getFrameBuffer(), EInkDisplay::BUFFER_SIZE,
+                                EInkDisplay::DISPLAY_WIDTH, EInkDisplay::DISPLAY_HEIGHT, 0);
+  }, &einkDisplay);
+#endif
+
   inputManager.begin();
 
   // Initialize SPI and SD card before wakeup verification so settings are available
@@ -929,6 +941,19 @@ void loop() {
   static unsigned long maxLoopDuration = 0;
   const unsigned long loopStartTime = millis();
   static unsigned long lastMemPrint = 0;
+
+#ifdef XTENIA_DEV_HARNESS
+  xtenia::harness().loop();
+  xtenia::InjectedEvent _xth_ev;
+  while (xtenia::harness().popInjectedEvent(_xth_ev)) {
+    auto _xth_btn = static_cast<MappedInputManager::Button>(static_cast<int>(_xth_ev.btn));
+    if (_xth_ev.kind == xtenia::InjectedEvent::Kind::Press) {
+      mappedInputManager.injectSyntheticPress(_xth_btn);
+    } else if (_xth_ev.kind == xtenia::InjectedEvent::Kind::Release) {
+      mappedInputManager.injectSyntheticRelease(_xth_btn);
+    }
+  }
+#endif
 
   inputManager.update();
 
