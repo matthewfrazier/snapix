@@ -8,6 +8,10 @@
 #include <ThaiShaper.h>
 #include <Utf8.h>
 
+#ifdef XTENIA_DEV_HARNESS
+#include <XteniaDevHarness.h>
+#endif
+
 #include <algorithm>
 #include <cassert>
 #include <cstring>
@@ -615,7 +619,19 @@ void GfxRenderer::displayBuffer(const EInkDisplay::RefreshMode refreshMode, bool
     LOG_DBG(TAG, "Render took %lu ms", millis() - renderStartMs);
     renderStartMs = 0;
   }
+#ifdef XTENIA_DEV_HARNESS
+  const uint32_t _xth_t0 = millis();
+#endif
   einkDisplay.displayBuffer(refreshMode, turnOffScreen);
+#ifdef XTENIA_DEV_HARNESS
+  const uint32_t _xth_dur = millis() - _xth_t0;
+  xtenia::harness().onRefreshComplete(static_cast<uint8_t>(refreshMode), _xth_dur, _xth_dur);
+  if (xtenia::harness().autoDump()) {
+    xtenia::harness().emitFrame(einkDisplay.getFrameBuffer(), einkDisplay.getBufferSize(),
+                                einkDisplay.getDisplayWidth(), einkDisplay.getDisplayHeight(),
+                                static_cast<uint8_t>(refreshMode));
+  }
+#endif
 }
 
 void GfxRenderer::displayWindow(int x, int y, int width, int height, bool turnOffScreen) const {
