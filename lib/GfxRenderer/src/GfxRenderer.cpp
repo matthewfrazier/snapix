@@ -9,6 +9,10 @@
 #include <TouchBackend.h>
 #include <Utf8.h>
 
+#ifdef XTENIA_DEV_HARNESS
+#include <XteniaDevHarness.h>
+#endif
+
 #include <algorithm>
 #include <cassert>
 #include <cstring>
@@ -679,7 +683,18 @@ void GfxRenderer::displayBuffer(const papyrix::hal::Display::RefreshMode refresh
           static_cast<unsigned>(turnOffScreen));
   papyrix::board::suppressTouchUntilIdle();
   display_.setBackgroundHint(darkBackground_);
+#ifdef XTENIA_DEV_HARNESS
+  const uint32_t _xth_t0 = millis();
+#endif
   display_.displayBuffer(refreshMode, turnOffScreen);
+#ifdef XTENIA_DEV_HARNESS
+  const uint32_t _xth_dur = millis() - _xth_t0;
+  xtenia::harness().onRefreshComplete(static_cast<uint8_t>(refreshMode), _xth_dur, _xth_dur);
+  if (xtenia::harness().autoDump()) {
+    xtenia::harness().emitFrame(display_.getFrameBuffer(), display_.getBufferSize(), display_.getDisplayWidth(),
+                                display_.getDisplayHeight(), static_cast<uint8_t>(refreshMode));
+  }
+#endif
   LOG_DBG(TAG, "Display end");
 }
 

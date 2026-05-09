@@ -11,6 +11,9 @@
 #include <LittleFS.h>  // Must be before SdFat includes to avoid FILE_READ/FILE_WRITE redefinition
 #include <PowerPolicy.h>
 #include <SDCardManager.h>
+#ifdef XTENIA_DEV_HARNESS
+#include <XteniaDevHarness.h>
+#endif
 #include <SDPowerControl.h>
 #include <SPI.h>
 #include <TargetConfig.h>
@@ -639,6 +642,20 @@ void initReaderMode() {
   LOG_DBG(TAG, "[READER mode] After init - Free heap: %lu, Max block: %lu", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
 }
 
+#ifdef XTENIA_DEV_HARNESS
+// Called right after each Serial.begin(): normal boot and the clock-timer wake path both reach loop().
+static void xteniaHarnessBegin() {
+  xtenia::harness().begin(&logSerial);
+  xtenia::harness().setFbDumpCallback(
+      [](void* user) {
+        auto* d = static_cast<papyrix::hal::Display*>(user);
+        xtenia::harness().emitFrame(d->getFrameBuffer(), d->getBufferSize(), d->getDisplayWidth(),
+                                    d->getDisplayHeight(), 0);
+      },
+      &papyrix::core.display);
+}
+#endif
+
 bool tryClockBoot() {
   using namespace papyrix;
   clock_app::ResumeRecord record;
@@ -663,6 +680,9 @@ bool tryClockBoot() {
 #if defined(ENABLE_SERIAL_LOG) && ARDUINO_USB_CDC_ON_BOOT
   logSerial.setTxTimeoutMs(kSerialTxTimeoutMs);
 #endif
+#ifdef XTENIA_DEV_HARNESS
+  xteniaHarnessBegin();
+#endif
   board::restoreRecoveryStorage(identity.profile());
   if (core.storage.init().ok()) {
     core.settings.loadFromFile();
@@ -679,6 +699,7 @@ bool tryClockBoot() {
   return true;
 }
 
+
 void setup() {
 #if !PAPYRIX_X4PRO_CHARACTERIZE
   if (tryClockBoot()) return;
@@ -691,6 +712,9 @@ void setup() {
   Serial.begin(kSerialBaudRate);
 #if defined(ENABLE_SERIAL_LOG) && ARDUINO_USB_CDC_ON_BOOT
   logSerial.setTxTimeoutMs(kSerialTxTimeoutMs);
+#endif
+#ifdef XTENIA_DEV_HARNESS
+  xteniaHarnessBegin();
 #endif
 
 #if PAPYRIX_X4PRO_CHARACTERIZE
@@ -742,6 +766,22 @@ void loop() {
 
   // One short fuel-gauge step per tick while the design-capacity load runs.
   papyrix::core.battery.serviceDesignCapacity();
+
+#ifdef XTENIA_DEV_HARNESS
+  xtenia::harness().loop();
+  xtenia::InjectedEvent _xth_ev;
+  while (xtenia::harness().popInjectedEvent(_xth_ev)) {
+    auto _xth_btn = static_cast<MappedInputManager::Button>(static_cast<int>(_xth_ev.btn));
+    if (_xth_ev.kind == xtenia::InjectedEvent::Kind::Press) {
+      mappedInputManager.injectSyntheticPress(_xth_btn);
+    } else if (_xth_ev.kind == xtenia::InjectedEvent::Kind::Release) {
+      mappedInputManager.injectSyntheticRelease(_xth_btn);
+    }
+  }
+  // Keepalive: resetting the idle timer every loop iteration suppresses
+  // papyrix's auto-sleep so dev sessions don't drop USB-CDC mid-flow.
+  papyrix::core.input.resetIdleTimer();
+#endif
 
   inputManager.update();
 
