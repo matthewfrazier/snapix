@@ -105,6 +105,48 @@ Headlines:
 - Total cost: < 200 B DRAM steady-state, ~1.5 KB flash on top of the
   existing harness.
 
+## Glyph cache corruption (Bug C, observed 2026-05-09 evening)
+
+**Status:** known to occur, root cause not yet pinpointed; soft reset clears.
+
+**Symptom:** during extended Literata-streaming reading session, the
+lowercase `d` glyph (U+0064) rendered as a solid black tofu rectangle
+across every occurrence on every page until the device was reset. Confirmed
+deterministic per-session — it was 100% on every `d`, no other letter
+affected — but cleared by a soft RTS reset. After reset, body text rendered
+`d` correctly with no other change made.
+
+**Verified not in the file:** pulled `/config/fonts/literata-18/regular.epdfont`
+back via the harness `read` command, parsed the glyph table, confirmed `d`
+(idx 68) has `w=22 h=30 advX=23 left=1 top=29 dataLen=165` matching `b`'s
+metrics exactly, with non-degenerate bitmap data starting `00 00 01 aa a0 …`.
+File was identical to what we wrote.
+
+**Implication:** the corruption is in snapix's runtime per-font streaming
+glyph cache (the LRU bitmap cache populated on first lookup of each glyph),
+not on disk. Most plausible cause: a heap-fragmentation event during a
+cache load wrote a partial bitmap into the slot, OR an eviction-during-read
+race left invalid bytes.
+
+**Telemetry that would catch this:**
+- Per-glyph bitmap CRC32 stored alongside the cache entry; checked on every
+  hit. Mismatch logs `E: glyph-cache-mismatch font=<id> codepoint=<U+xxxx>`
+  and invalidates the slot. Cost: ~1 KB DRAM for CRCs at typical cache
+  sizes; one CRC32 per hit (~few µs at 160 MHz on 165 B).
+- Bubble SD read errors as harness `E:` events instead of letting
+  `Storage.cpp` swallow them. Today, an SD I/O hiccup mid-glyph-load is
+  invisible to the host.
+- Heap-state tag attached to cache populations: when an entry is loaded,
+  record `(free, largest)` at load time; on mismatch, the snapshot tells us
+  whether fragmentation co-occurred.
+
+**Proposed fix path** (after telemetry confirms cause):
+- If fragmentation-correlated → call `clearStreamingBitmapCaches()` from a
+  recovery hook when largest_block drops below a soft threshold (e.g.,
+  12 KB) before cache loads, not after corruption.
+- If eviction race → ensure cache writes are atomic (full bitmap copied
+  before the entry's `loaded=true` flag is set).
+
 ## Other deferred items
 
 - **Unify the four heap thresholds** into named constants in one header
