@@ -103,10 +103,13 @@ void render(const GfxRenderer& r, const Theme& t, const JumpToPageView& v) {
 
   const int centerY = r.getScreenHeight() / 2 - 40;
 
-  // Current page number (large)
+  // Current page number (use UI font, not reader font: ReaderState's
+  // in-place font-size change unloads all but the active reader size
+  // to keep DRAM bounded; t.readerFontIdLarge may not be registered.
+  // The UI font is always loaded by setupDisplayAndFonts.).
   char pageStr[16];
   snprintf(pageStr, sizeof(pageStr), "%d", v.targetPage);
-  r.drawCenteredText(t.readerFontIdLarge, centerY, pageStr, t.primaryTextBlack, EpdFontFamily::BOLD);
+  r.drawCenteredText(t.uiFontId, centerY, pageStr, t.primaryTextBlack, EpdFontFamily::BOLD);
 
   // Range info
   char rangeStr[32];
