@@ -269,7 +269,18 @@ class ReaderState : public State {
   void enterMenuMode(Core& core);
   void exitMenuMode();
   void handleMenuInput(Core& core, const Event& e);
-  void handleMenuAction(Core& core, int action);
+  void handleMenuAction(Core& core, ui::ReaderMenuView::Item action);
+  void applyFontSizeChangeInPlace(Core& core);
+
+  // Jump-to-page overlay mode (reuses ui::JumpToPageView that snapix already
+  // ships but had never wired up; see CHANGELOG v1.14.0).
+  bool jumpToPageMode_ = false;
+  ui::JumpToPageView jumpView_;
+  void enterJumpToPageMode(Core& core);
+  void exitJumpToPageMode();
+  void handleJumpToPageInput(Core& core, const Event& e);
+  void renderJumpToPageOverlay(Core& core);
+  void jumpToGlobalPage(Core& core, int targetGlobalPage);
 
   // Bookmark overlay mode
   Bookmark bookmarks_[BookmarkManager::MAX_BOOKMARKS];

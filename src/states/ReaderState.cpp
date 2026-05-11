@@ -784,6 +784,7 @@ void ReaderState::exit(Core& core) {
 
   // Reset overlay modes that may have been active when exit was triggered
   menuMode_ = false;
+  jumpToPageMode_ = false;
   bookmarkMode_ = false;
   tocMode_ = false;
 
@@ -922,6 +923,10 @@ StateTransition ReaderState::update(Core& core) {
     }
     if (menuMode_) {
       handleMenuInput(core, e);
+      continue;
+    }
+    if (jumpToPageMode_) {
+      handleJumpToPageInput(core, e);
       continue;
     }
     if (bookmarkMode_) {
@@ -1063,6 +1068,8 @@ void ReaderState::render(Core& core) {
     const Theme& theme = THEME_MANAGER.current();
     ui::render(renderer_, theme, menuView_);
     core.display.markDirty();
+  } else if (jumpToPageMode_) {
+    renderJumpToPageOverlay(core);
   } else if (bookmarkMode_) {
     renderBookmarkOverlay(core);
   } else if (tocMode_) {

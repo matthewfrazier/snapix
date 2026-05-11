@@ -940,6 +940,13 @@ StateTransition ReaderState::exitToUI(Core& core) {
 void ReaderState::enterMenuMode(Core& core) {
   stopBackgroundCaching();
   menuView_.show();
+  // Seed the font-size preview from the live setting so Left/Right starts
+  // cycling from the user's current value, and the "committed" baseline so
+  // the trailing-asterisk dirty indicator is accurate.
+  menuView_.fontSizeCommitted = core.settings.fontSize;
+  menuView_.fontSizePreview = core.settings.fontSize;
+  // Hide Font size for content where it has no effect.
+  menuView_.hideFontSize = (core.content.metadata().type == ContentType::Xtc);
   menuMode_ = true;
   needsRender_ = true;
   LOG_DBG(TAG, "Entered menu mode");
@@ -955,6 +962,8 @@ void ReaderState::exitMenuMode() {
 void ReaderState::handleMenuInput(Core& core, const Event& e) {
   if (e.type != EventType::ButtonPress) return;
 
+  const auto highlighted = menuView_.itemAtRow(menuView_.selected);
+
   switch (e.button) {
     case Button::Up:
       menuView_.moveUp();
@@ -964,8 +973,21 @@ void ReaderState::handleMenuInput(Core& core, const Event& e) {
       menuView_.moveDown();
       needsRender_ = true;
       break;
+    case Button::Left:
+      // Only the Font size row honors Left/Right (preview cycling).
+      if (highlighted == ui::ReaderMenuView::ITEM_FONT_SIZE) {
+        menuView_.cycleFontSize(-1);
+        needsRender_ = true;
+      }
+      break;
+    case Button::Right:
+      if (highlighted == ui::ReaderMenuView::ITEM_FONT_SIZE) {
+        menuView_.cycleFontSize(+1);
+        needsRender_ = true;
+      }
+      break;
     case Button::Center:
-      handleMenuAction(core, menuView_.selected);
+      handleMenuAction(core, highlighted);
       break;
     case Button::Back:
       exitMenuMode();
@@ -976,10 +998,10 @@ void ReaderState::handleMenuInput(Core& core, const Event& e) {
   }
 }
 
-void ReaderState::handleMenuAction(Core& core, int action) {
-  exitMenuMode();
+void ReaderState::handleMenuAction(Core& core, ui::ReaderMenuView::Item action) {
   switch (action) {
-    case 0:  // Chapters
+    case ui::ReaderMenuView::ITEM_CHAPTERS:
+      exitMenuMode();
       if (core.content.tocCount() > 0) {
         enterTocMode(core);
       } else {
@@ -992,10 +1014,241 @@ void ReaderState::handleMenuAction(Core& core, int action) {
         resumeBackgroundCachingAfterRender_ = true;
       }
       break;
-    case 1:  // Bookmarks
+    case ui::ReaderMenuView::ITEM_BOOKMARKS:
+      exitMenuMode();
       enterBookmarkMode(core);
       break;
+    case ui::ReaderMenuView::ITEM_FONT_SIZE: {
+      // Commit the preview value. If unchanged from the committed baseline,
+      // just close the menu — no reflow needed.
+      const bool changed = (menuView_.fontSizePreview != menuView_.fontSizeCommitted);
+      core.settings.fontSize = menuView_.fontSizePreview;
+      menuView_.fontSizeCommitted = menuView_.fontSizePreview;
+      exitMenuMode();
+      if (changed) {
+        applyFontSizeChangeInPlace(core);
+      } else {
+        resumeBackgroundCachingAfterRender_ = true;
+      }
+      break;
+    }
+    case ui::ReaderMenuView::ITEM_GO_TO_PAGE:
+      exitMenuMode();
+      enterJumpToPageMode(core);
+      break;
   }
+}
+
+void ReaderState::applyFontSizeChangeInPlace(Core& core) {
+  // Persist the new size immediately so a crash during cache rebuild doesn't
+  // silently revert it on next boot.
+  core.settings.save(core.storage);
+
+  // Show "Reflowing..." while we tear down + warm caches. This is the same
+  // overlay style used by the TOC-jump path.
+  const Theme& theme = THEME_MANAGER.current();
+  renderer_.clearScreen(theme.backgroundColor);
+  ui::overlayBox(renderer_, theme, core.settings.getReaderFontId(theme),
+                 renderer_.getScreenHeight() / 2 - 20, "Reflowing...");
+  renderer_.displayBuffer();
+  core.display.markDirty();
+
+  // Drop any pending async work that was sized for the previous font.
+  asyncJobs_.clearPendingTocJump();
+  asyncJobs_.clearPendingPageLoad();
+  asyncJobs_.pendingRefresh().clear();
+  stopBackgroundCaching();
+
+  // Cache reset: PageCache's RenderConfig embeds fontId so the disk file
+  // will be detected as a mismatch and rebuilt on next load. For EPUB this
+  // overwrites the per-section file; for TXT/Markdown/HTML/FB2 the new
+  // fontId hashes into a new path and the old file becomes dead bytes
+  // (harmless; user can run Settings → Cleanup).
+  pageCache_.reset();
+  cacheController_.resetSession();
+  invalidateAnchorMapCache();
+  invalidateGlobalPageMetrics();
+  clearPagePrefetch();
+  resetBackgroundPrefetchState();
+
+  // Font swap: if the theme uses the same family at every size (the common
+  // case) isReaderFontAlreadyActive will short-circuit. Otherwise unload +
+  // clear width cache so the new font is loaded fresh.
+  const char* newReaderFontFamily = core.settings.getReaderFontFamily(theme);
+  if (!FONT_MANAGER.isReaderFontAlreadyActive(newReaderFontFamily)) {
+    FONT_MANAGER.unloadReaderFonts();
+    renderer_.clearWidthCache();
+  } else {
+    FONT_MANAGER.clearStreamingBitmapCaches();
+    renderer_.clearWidthCache();
+  }
+
+  // Re-warm cache from disk (PageCache will detect config mismatch and rebuild
+  // the current section in-place on first render).
+  loadCacheFromDisk(core);
+
+  forceCleanRefreshOnNext_ = true;
+  needsRender_ = true;
+  resumeBackgroundCachingAfterRender_ = true;
+  LOG_INF(TAG, "Font size changed to %u; cache rebuild pending",
+          static_cast<unsigned>(core.settings.fontSize));
+}
+
+// ============================================================================
+// Jump-to-Page Overlay Mode
+// ============================================================================
+
+void ReaderState::enterJumpToPageMode(Core& core) {
+  stopBackgroundCaching();
+  // Seed the view with the current page + best-known total. Use the page
+  // cache's count for currentSectionTotalPages so resolveGlobalPageMetrics
+  // gets a non-zero value for the active section.
+  const int currentSectionTotal = pageCache_ ? static_cast<int>(pageCache_->pageCount()) : 0;
+  const GlobalPageMetrics m = resolveGlobalPageMetrics(core, currentSectionTotal,
+                                                        /*currentSectionIsPartial=*/true);
+  jumpView_.setMaxPage(m.totalPages > 0 ? m.totalPages : 1);
+  jumpView_.setPage(m.currentPage > 0 ? m.currentPage : 1);
+  jumpView_.buttons = ui::ButtonBar("Cancel", "Go", "-10", "+10");
+  jumpToPageMode_ = true;
+  needsRender_ = true;
+  LOG_DBG(TAG, "Entered jump-to-page mode (current=%d, max=%d, exact=%d)",
+          m.currentPage, m.totalPages, m.totalIsExact);
+}
+
+void ReaderState::exitJumpToPageMode() {
+  jumpToPageMode_ = false;
+  needsRender_ = true;
+  LOG_DBG(TAG, "Exited jump-to-page mode");
+}
+
+void ReaderState::handleJumpToPageInput(Core& core, const Event& e) {
+  if (e.type != EventType::ButtonPress) return;
+
+  switch (e.button) {
+    case Button::Up:
+      jumpView_.incrementPage(+1);
+      needsRender_ = true;
+      break;
+    case Button::Down:
+      jumpView_.incrementPage(-1);
+      needsRender_ = true;
+      break;
+    case Button::Left:
+      jumpView_.incrementPage(-10);
+      needsRender_ = true;
+      break;
+    case Button::Right:
+      jumpView_.incrementPage(+10);
+      needsRender_ = true;
+      break;
+    case Button::Center: {
+      const int target = jumpView_.targetPage;
+      exitJumpToPageMode();
+      jumpToGlobalPage(core, target);
+      resumeBackgroundCachingAfterRender_ = true;
+      break;
+    }
+    case Button::Back:
+      exitJumpToPageMode();
+      resumeBackgroundCachingAfterRender_ = true;
+      break;
+    default:
+      break;
+  }
+}
+
+void ReaderState::renderJumpToPageOverlay(Core& core) {
+  const Theme& theme = THEME_MANAGER.current();
+  ui::render(renderer_, theme, jumpView_);
+  core.display.markDirty();
+}
+
+void ReaderState::jumpToGlobalPage(Core& core, int targetGlobalPage) {
+  if (targetGlobalPage < 1) targetGlobalPage = 1;
+
+  const ContentType type = core.content.metadata().type;
+
+  // Cancel any pending TOC jump / async page load left from earlier; they
+  // were aimed at a different target and would race the new jump.
+  asyncJobs_.clearPendingTocJump();
+  asyncJobs_.clearPendingPageLoad();
+
+  if (type == ContentType::Xtc) {
+    currentPage_ = targetGlobalPage - 1;
+    needsRender_ = true;
+    LOG_DBG(TAG, "Jumped (xtc) to global page %d", targetGlobalPage);
+    return;
+  }
+
+  // EPUB / FB2 with section-navigation: walk the section metrics array to
+  // invert global page → (spineIndex, sectionPage). The array is filled in
+  // by initializeGlobalPageMetrics; bail out gracefully if uninitialised.
+  if ((type == ContentType::Epub || type == ContentType::Fb2) &&
+      globalSectionPageMetricsInitialized_) {
+    int remaining = targetGlobalPage;
+    int spine = 0;
+    int sectionPage = 0;
+    for (size_t i = 0; i < globalSectionPageMetrics_.size(); ++i) {
+      const int pages = static_cast<int>(globalSectionPageMetrics_[i].pages);
+      if (pages <= 0) continue;
+      if (remaining <= pages) {
+        spine = static_cast<int>(i);
+        sectionPage = remaining - 1;
+        if (sectionPage < 0) sectionPage = 0;
+        if (sectionPage >= pages) sectionPage = pages - 1;
+        if (spine != currentSpineIndex_) {
+          currentSpineIndex_ = spine;
+          parser_.reset();
+          parserSpineIndex_ = -1;
+          if (lookaheadParserSpineIndex_ != currentSpineIndex_) {
+            clearLookaheadParser();
+          }
+          pageCache_.reset();
+          invalidateAnchorMapCache();
+          clearPagePrefetch();
+          resetBackgroundPrefetchState();
+        }
+        currentSectionPage_ = sectionPage;
+        if (type == ContentType::Fb2) {
+          currentPage_ = sectionPage;
+        }
+        needsRender_ = true;
+        LOG_DBG(TAG, "Jumped (epub/fb2) to global page %d → spine=%d sectionPage=%d",
+                targetGlobalPage, spine, sectionPage);
+        return;
+      }
+      remaining -= pages;
+    }
+    // Past the end: snap to last spine, last page in cache. Better UX than
+    // silently doing nothing when the user picks "max".
+    if (!globalSectionPageMetrics_.empty()) {
+      spine = static_cast<int>(globalSectionPageMetrics_.size()) - 1;
+      const int pages = static_cast<int>(globalSectionPageMetrics_[spine].pages);
+      sectionPage = pages > 0 ? pages - 1 : 0;
+      if (spine != currentSpineIndex_) {
+        currentSpineIndex_ = spine;
+        parser_.reset();
+        parserSpineIndex_ = -1;
+        if (lookaheadParserSpineIndex_ != currentSpineIndex_) {
+          clearLookaheadParser();
+        }
+        pageCache_.reset();
+        invalidateAnchorMapCache();
+        clearPagePrefetch();
+        resetBackgroundPrefetchState();
+      }
+      currentSectionPage_ = sectionPage;
+      if (type == ContentType::Fb2) currentPage_ = sectionPage;
+      needsRender_ = true;
+      LOG_DBG(TAG, "Jumped past end → clamped to spine=%d sectionPage=%d", spine, sectionPage);
+    }
+    return;
+  }
+
+  // Flat content (TXT / Markdown / HTML / FB2-flat): map directly.
+  currentSectionPage_ = targetGlobalPage - 1;
+  needsRender_ = true;
+  LOG_DBG(TAG, "Jumped (flat) to global page %d", targetGlobalPage);
 }
 
 // ============================================================================
