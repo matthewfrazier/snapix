@@ -82,12 +82,33 @@ void render(const GfxRenderer& r, const Theme& t, const CoverPageView& v);
 // ============================================================================
 
 struct ReaderMenuView {
-  static constexpr const char* const ITEMS[] = {"Chapters", "Bookmarks"};
-  static constexpr int ITEM_COUNT = 2;
+  // Item indices used by ReaderState's handleMenuAction switch.
+  enum Item : int8_t {
+    ITEM_CHAPTERS = 0,
+    ITEM_BOOKMARKS = 1,
+    ITEM_FONT_SIZE = 2,
+    ITEM_GO_TO_PAGE = 3,
+  };
+  static constexpr const char* const ITEMS[] = {
+      "Chapters", "Bookmarks", "Font size", "Go to page"};
+  static constexpr int ITEM_COUNT = 4;
+
+  // Mirrors Settings::FontSize labels used by the Reader Settings view.
+  // Indexed by the FontSize enum value (XSmall=0 ... XLarge=4).
+  static constexpr const char* const FONT_SIZE_LABELS[] = {
+      "XSmall", "Small", "Normal", "Large", "XLarge"};
+  static constexpr int FONT_SIZE_COUNT = 5;
 
   int8_t selected = 0;
   bool visible = false;
   bool needsRender = true;
+  // Pending font-size selection while the user is cycling on the "Font size"
+  // row. Reader commits it (rebuilds page cache) only on Confirm.
+  uint8_t fontSizePreview = 0;
+  uint8_t fontSizeCommitted = 0;
+  // When true, the menu hides the "Font size" entry (used for content types
+  // where font size has no effect, e.g. XTC).
+  bool hideFontSize = false;
 
   void show() {
     visible = true;
@@ -100,6 +121,18 @@ struct ReaderMenuView {
     needsRender = true;
   }
 
+  // Visible row count (ITEM_COUNT minus any hidden rows).
+  int rowCount() const { return hideFontSize ? ITEM_COUNT - 1 : ITEM_COUNT; }
+
+  // Translate a visible row index into the Item enum it represents,
+  // accounting for hidden rows.
+  Item itemAtRow(int row) const {
+    if (hideFontSize && row >= ITEM_FONT_SIZE) {
+      return static_cast<Item>(row + 1);
+    }
+    return static_cast<Item>(row);
+  }
+
   void moveUp() {
     if (selected > 0) {
       selected--;
@@ -108,8 +141,20 @@ struct ReaderMenuView {
   }
 
   void moveDown() {
-    if (selected < ITEM_COUNT - 1) {
+    if (selected < rowCount() - 1) {
       selected++;
+      needsRender = true;
+    }
+  }
+
+  // Called when the user presses Left/Right while the Font size row is
+  // selected. Cycles the preview within [0, FONT_SIZE_COUNT).
+  void cycleFontSize(int delta) {
+    int v = static_cast<int>(fontSizePreview) + delta;
+    while (v < 0) v += FONT_SIZE_COUNT;
+    while (v >= FONT_SIZE_COUNT) v -= FONT_SIZE_COUNT;
+    if (v != fontSizePreview) {
+      fontSizePreview = static_cast<uint8_t>(v);
       needsRender = true;
     }
   }

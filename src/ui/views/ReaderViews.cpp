@@ -69,7 +69,30 @@ void render(const GfxRenderer& r, const Theme& t, const CoverPageView& v) {
 void render(const GfxRenderer& r, const Theme& t, const ReaderMenuView& v) {
   if (!v.visible) return;
 
-  ui::popupMenu(r, t, "Menu", ReaderMenuView::ITEMS, ReaderMenuView::ITEM_COUNT, v.selected);
+  // Build the visible item list, skipping the Font size row when hidden,
+  // and decorate the Font size row with the current preview value plus an
+  // asterisk when the preview hasn't been committed yet. The popupMenu
+  // helper takes a const char*[], so we materialise short stack strings.
+  static constexpr int kMaxRows = ReaderMenuView::ITEM_COUNT;
+  const char* labels[kMaxRows];
+  char fontSizeLabel[24];
+  int rowCount = 0;
+  for (int item = 0; item < ReaderMenuView::ITEM_COUNT; ++item) {
+    if (v.hideFontSize && item == ReaderMenuView::ITEM_FONT_SIZE) continue;
+    if (item == ReaderMenuView::ITEM_FONT_SIZE) {
+      const char* sizeName =
+          ReaderMenuView::FONT_SIZE_LABELS[v.fontSizePreview %
+                                          ReaderMenuView::FONT_SIZE_COUNT];
+      const char* dirty = (v.fontSizePreview != v.fontSizeCommitted) ? "*" : "";
+      snprintf(fontSizeLabel, sizeof(fontSizeLabel), "Font size: %s%s",
+               sizeName, dirty);
+      labels[rowCount++] = fontSizeLabel;
+    } else {
+      labels[rowCount++] = ReaderMenuView::ITEMS[item];
+    }
+  }
+
+  ui::popupMenu(r, t, "Menu", labels, rowCount, v.selected);
   r.displayBuffer();
 }
 
