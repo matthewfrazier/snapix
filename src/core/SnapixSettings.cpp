@@ -125,7 +125,9 @@ Result<void> Settings::load(drivers::Storage& storage) {
     if (++settingsRead >= fileSettingsCount) break;
     serialization::readPodValidated(inputFile, orientation, uint8_t(4));
     if (++settingsRead >= fileSettingsCount) break;
-    serialization::readPodValidated(inputFile, fontSize, uint8_t(4));
+    // FontSize enum has 5 values: XSmall=0, Small=1, Medium=2, Large=3, XLarge=4.
+    // readPodValidated rejects values >= max, so the cap is 5 not 4.
+    serialization::readPodValidated(inputFile, fontSize, uint8_t(5));
     if (++settingsRead >= fileSettingsCount) break;
     serialization::readPodValidated(inputFile, pagesPerRefresh, uint8_t(8));
     if (++settingsRead >= fileSettingsCount) break;
@@ -347,7 +349,9 @@ bool Settings::loadFromFile() {
     if (++settingsRead >= fileSettingsCount) break;
     serialization::readPodValidated(inputFile, orientation, uint8_t(4));
     if (++settingsRead >= fileSettingsCount) break;
-    serialization::readPodValidated(inputFile, fontSize, uint8_t(4));
+    // FontSize enum has 5 values: XSmall=0, Small=1, Medium=2, Large=3, XLarge=4.
+    // readPodValidated rejects values >= max, so the cap is 5 not 4.
+    serialization::readPodValidated(inputFile, fontSize, uint8_t(5));
     if (++settingsRead >= fileSettingsCount) break;
     serialization::readPodValidated(inputFile, pagesPerRefresh, uint8_t(8));
     if (++settingsRead >= fileSettingsCount) break;
