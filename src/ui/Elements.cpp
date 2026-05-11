@@ -756,7 +756,18 @@ void popupMenu(const GfxRenderer& r, const Theme& t, const char* titleText, cons
   const int screenW = r.getScreenWidth();
   const int screenH = r.getScreenHeight();
 
-  const int menuW = 200;
+  // Auto-size width to fit the widest label (plus padding), capped at 90% of screen.
+  // Floor at 200px so short menus retain the historical look.
+  int widest = r.getTextWidth(t.uiFontId, titleText, EpdFontFamily::BOLD);
+  for (int i = 0; i < itemCount; i++) {
+    const int w = r.getTextWidth(t.uiFontId, items[i]);
+    if (w > widest) widest = w;
+  }
+  const int kHPadding = 40;  // 10px gutter + 10px breathing room each side
+  const int kMaxMenuW = (screenW * 9) / 10;
+  int menuW = widest + kHPadding;
+  if (menuW < 200) menuW = 200;
+  if (menuW > kMaxMenuW) menuW = kMaxMenuW;
   const int menuH = itemCount * (t.itemHeight + 8) + 40 + 10;
   const int menuX = (screenW - menuW) / 2;
   const int menuY = (screenH - menuH) / 2;
