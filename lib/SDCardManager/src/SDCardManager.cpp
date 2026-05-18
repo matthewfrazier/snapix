@@ -15,15 +15,21 @@ SDCardManager SDCardManager::instance;
 SDCardManager::SDCardManager() : sd() {}
 
 bool SDCardManager::begin() {
-  if (!sd.begin(SD_CS, SPI_FQ)) {
-    LOG_ERR(TAG, "SD card not detected");
-    initialized = false;
-  } else {
-    LOG_INF(TAG, "SD card detected");
-    initialized = true;
+  // Some cards / re-seated cards fail at 40 MHz on a bus shared with the
+  // EPD controller; cascade down to slower clocks before giving up. Each
+  // attempt is followed by a short settle so the slot can re-power.
+  static constexpr uint32_t kSpiFqLadder[] = {SPI_FQ, 20000000u, 10000000u, 4000000u};
+  for (uint32_t fq : kSpiFqLadder) {
+    if (sd.begin(SD_CS, fq)) {
+      LOG_INF(TAG, "SD card detected (SPI %lu Hz)", (unsigned long)fq);
+      initialized = true;
+      return true;
+    }
+    delay(50);
   }
-
-  return initialized;
+  LOG_ERR(TAG, "SD card not detected (tried 40/20/10/4 MHz)");
+  initialized = false;
+  return false;
 }
 
 void SDCardManager::end() {

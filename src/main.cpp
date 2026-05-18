@@ -590,6 +590,10 @@ void showErrorScreen(const char* message) {
 // Track current boot mode for loop behavior
 static snapix::BootMode currentBootMode = snapix::BootMode::UI;
 
+// True if the SD card initialised successfully during earlyInit(). When false,
+// boot continues with embedded fonts only and SD-dependent paths must skip.
+static bool gSdAvailable = false;
+
 // Early initialization - common to both boot modes
 // Returns false if critical initialization failed
 bool earlyInit() {
@@ -718,16 +722,21 @@ bool earlyInit() {
 
   // Initialize SPI and SD card before wakeup verification so settings are available
   SPI.begin(EPD_SCLK, SD_SPI_MISO, EPD_MOSI, EPD_CS);
-  if (!SdMan.begin()) {
-    LOG_ERR(TAG, "SD card initialization failed");
-    setupDisplayAndFonts();
-    showErrorScreen("SD card error");
-    return false;
+  gSdAvailable = SdMan.begin();
+  if (!gSdAvailable) {
+    // Continue boot with embedded fonts so the user lands on a usable UI
+    // with a visible error rather than a black screen. SD-dependent paths
+    // (settings load, themed font streaming, book lists) must check
+    // gSdAvailable and fall back.
+    LOG_ERR(TAG, "SD card initialization failed; continuing with embedded fonts only");
   }
 
   // Load settings before wakeup verification - without this, a full power cycle
-  // (no USB) resets RTC memory and the short power button setting is ignored
-  snapix::core.settings.loadFromFile();
+  // (no USB) resets RTC memory and the short power button setting is ignored.
+  // loadFromFile() is a no-op (returns false) when SD is absent; defaults remain.
+  if (gSdAvailable) {
+    snapix::core.settings.loadFromFile();
+  }
   rtcPowerButtonDurationMs = snapix::core.settings.getPowerButtonDuration();
 
   const auto wakeup = getWakeupInfo();
@@ -841,7 +850,7 @@ void initUIMode() {
     ui::BootView bootView;
     bootView.setLogo(SnapixLogo, 128, 128);
     bootView.setVersion(SNAPIX_VERSION);
-    bootView.setStatus("BOOTING");
+    bootView.setStatus(gSdAvailable ? "BOOTING" : "NO SD CARD");
     ui::render(renderer, THEME, bootView);
   }
 
@@ -984,6 +993,12 @@ void setup() {
 
   // Detect boot mode from RTC memory or settings
   currentBootMode = snapix::detectBootMode();
+
+  // Without SD we cannot stream a book; force UI mode so the user lands on a
+  // readable screen with the "NO SD CARD" indicator instead of black panel.
+  if (!gSdAvailable) {
+    currentBootMode = snapix::BootMode::UI;
+  }
 
   if (currentBootMode == snapix::BootMode::READER && !snapix::core.settings.transitionFullRefresh) {
     initUIMode();

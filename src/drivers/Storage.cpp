@@ -10,11 +10,11 @@ Result<void> Storage::init() {
     return Ok();
   }
 
-  if (!SdMan.begin()) {
-    return ErrVoid(Error::SdCardNotFound);
-  }
-
-  mounted_ = true;
+  // SdMan.begin() may already have been called once during earlyInit() — its
+  // own state machine returns true if previously initialised. If SD is absent,
+  // do NOT propagate that as a fatal error: leave mounted_=false so subsequent
+  // open*/list* calls return clean SdCardNotFound and the UI keeps running.
+  mounted_ = SdMan.begin();
   return Ok();
 }
 
