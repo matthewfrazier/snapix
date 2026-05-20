@@ -98,6 +98,14 @@
 #define LITERATA_12_FONT_ID       (-1241594796)
 #define LITERATA_13_FONT_ID       (-1524126485)
 
+// Embedded Literata reader body sizes (regular + bold + italic each).
+// Promoted from the SD-streamed literata-{14,16,18} bundle into flash so
+// the Literata theme works without an SD card.  Each ID is the SHA-rollup
+// of its three component header files; see the recipe above READER_FONT_ID.
+#define LITERATA_14_FONT_ID       825683795
+#define LITERATA_16_FONT_ID       (-1134483423)
+#define LITERATA_18_FONT_ID       2069536941
+
 // System directory for settings/state/wifi — lives on SD card next to user
 // books.  Persistent across reflash, survives LittleFS format.
 #define SNAPIX_DIR "/.snapix"

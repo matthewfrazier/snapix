@@ -209,10 +209,16 @@ inline Theme getBuiltinLiterataTheme() {
   Theme theme = getBuiltinLightTheme();
   strncpy(theme.displayName, "Literata", sizeof(theme.displayName));
   theme.statusFontId = LITERATA_5_FONT_ID;
-  theme.readerFontIdXSmall = LITERATA_10_FONT_ID;
-  theme.readerFontId = LITERATA_11_FONT_ID;
-  theme.readerFontIdMedium = LITERATA_12_FONT_ID;
-  theme.readerFontIdLarge = LITERATA_13_FONT_ID;
+  // Body sizes now point at the embedded 14/16/18 (regular + bold + italic),
+  // replacing the previous 11/12/13 trio which was too small for body text.
+  // XSmall stays at the old LITERATA_11 (a 12-ish-equivalent) so it still
+  // reads small.  XLarge stays on the shared READER_FONT_ID_XLARGE — a
+  // fourth embedded Literata size in three weights would exceed the OTA
+  // partition.
+  theme.readerFontIdXSmall = LITERATA_11_FONT_ID;
+  theme.readerFontId = LITERATA_14_FONT_ID;
+  theme.readerFontIdMedium = LITERATA_16_FONT_ID;
+  theme.readerFontIdLarge = LITERATA_18_FONT_ID;
   theme.readerFontIdXLarge = READER_FONT_ID_XLARGE;
   // literata_5 status font: ascender 13, descender -4 → text height 17.
   // reserved = 16; offset = 4 → text bottom at screenH.

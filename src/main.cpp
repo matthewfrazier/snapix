@@ -58,6 +58,16 @@
 #include <builtinFonts/literata_11_2b.h>
 #include <builtinFonts/literata_12_2b.h>
 #include <builtinFonts/literata_13_2b.h>
+// Body reader sizes — regular + bold + italic per size.
+#include <builtinFonts/literata_14_bold_2b.h>
+#include <builtinFonts/literata_14_italic_2b.h>
+#include <builtinFonts/literata_14_regular_2b.h>
+#include <builtinFonts/literata_16_bold_2b.h>
+#include <builtinFonts/literata_16_italic_2b.h>
+#include <builtinFonts/literata_16_regular_2b.h>
+#include <builtinFonts/literata_18_bold_2b.h>
+#include <builtinFonts/literata_18_italic_2b.h>
+#include <builtinFonts/literata_18_regular_2b.h>
 
 #include "Battery.h"
 #include "FontManager.h"
@@ -241,6 +251,24 @@ static EpdFontFamily& literata12Family() {
 static EpdFontFamily& literata13Family() {
   static EpdFont r(&literata_13_2b);
   static EpdFontFamily f(&r);
+  return f;
+}
+// Body-size Literata families (regular + bold + italic; bold-italic falls
+// back to bold to keep within the OTA partition).  Lazy via function-local
+// static so each EpdFont is only instantiated when the family is first used.
+static EpdFontFamily& literata14Family() {
+  static EpdFont r(&literata_14_regular_2b), b(&literata_14_bold_2b), i(&literata_14_italic_2b);
+  static EpdFontFamily f(&r, &b, &i, &b);
+  return f;
+}
+static EpdFontFamily& literata16Family() {
+  static EpdFont r(&literata_16_regular_2b), b(&literata_16_bold_2b), i(&literata_16_italic_2b);
+  static EpdFontFamily f(&r, &b, &i, &b);
+  return f;
+}
+static EpdFontFamily& literata18Family() {
+  static EpdFont r(&literata_18_regular_2b), b(&literata_18_bold_2b), i(&literata_18_italic_2b);
+  static EpdFontFamily f(&r, &b, &i, &b);
   return f;
 }
 
@@ -461,11 +489,17 @@ void setupDisplayAndFonts(bool allReaderSizes = true, bool preservePanelState = 
   renderer.insertFont(LITERATA_11_FONT_ID, literata11Family());
   renderer.insertFont(LITERATA_12_FONT_ID, literata12Family());
   renderer.insertFont(LITERATA_13_FONT_ID, literata13Family());
+  renderer.insertFont(LITERATA_14_FONT_ID, literata14Family());
+  renderer.insertFont(LITERATA_16_FONT_ID, literata16Family());
+  renderer.insertFont(LITERATA_18_FONT_ID, literata18Family());
   renderer.excludeExternalFont(LITERATA_4_FONT_ID);
   renderer.excludeExternalFont(LITERATA_5_FONT_ID);
   renderer.excludeExternalFont(LITERATA_10_FONT_ID);
   renderer.excludeExternalFont(LITERATA_11_FONT_ID);
   renderer.excludeExternalFont(LITERATA_12_FONT_ID);
+  renderer.excludeExternalFont(LITERATA_14_FONT_ID);
+  renderer.excludeExternalFont(LITERATA_16_FONT_ID);
+  renderer.excludeExternalFont(LITERATA_18_FONT_ID);
   renderer.excludeExternalFont(LITERATA_13_FONT_ID);
   LOG_INF(TAG, "Fonts setup");
 }
