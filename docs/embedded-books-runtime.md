@@ -1,0 +1,131 @@
+# Embedded books — runtime design (handoff)
+
+The build pipeline is in place (`scripts/embed-books.py` + `assets/embedded-books/`)
+but the *runtime* side isn't wired yet. This doc captures the design so the
+next session can implement without re-derivation.
+
+## What the build delivers
+
+`src/embedded_books.h` is generated at every build, exposing:
+
+```cpp
+struct EmbeddedBook { const char* title; const uint8_t* data; size_t size; };
+static constexpr size_t kEmbeddedBookCount = N;
+static constexpr EmbeddedBook kEmbeddedBooks[N] = { {…}, … };
+```
+
+`data` is a `PROGMEM const uint8_t[]` containing the verbatim EPUB bytes. No
+in-firmware decompression happens at build time — we just bake the .epub
+file. The ZIP/zlib decompression continues to run at read time, same as
+SD-streamed books.
+
+## Runtime architecture
+
+EPUBs are read via `lib/Epub/`. The blocker is `lib/ZipFile/src/ZipFile.h`:
+
+```cpp
+class ZipFile {
+  const std::string& filePath;
+  FsFile file;     // ← this is the chokepoint
+  …
+};
+```
+
+Every random-access read (`file.seek(off); file.read(buf, n);`) goes through
+this `FsFile` member, which is SdFat-specific. To read from a memory buffer
+we have two choices:
+
+### Option A — minimal surgical (recommended)
+
+Introduce a `RandomAccessReader` virtual interface internal to `ZipFile`:
+
+```cpp
+// In lib/ZipFile/src/ZipFile.h
+class RandomAccessReader {
+ public:
+  virtual ~RandomAccessReader() = default;
+  virtual bool seek(uint32_t pos) = 0;
+  virtual int read(uint8_t* buf, size_t n) = 0;
+  virtual uint32_t position() const = 0;
+  virtual uint32_t size() const = 0;
+  virtual bool isOpen() const = 0;
+  virtual void close() = 0;
+};
+```
+
+Two implementations:
+
+- `SdFileReader` wraps an `FsFile&` (the current path; trivial refactor).
+- `MemoryReader` wraps `const uint8_t* data; size_t size;` — read is `memcpy`
+  from `data + pos`; seek is bounds-checked pos assignment.
+
+`ZipFile` holds a `std::unique_ptr<RandomAccessReader>` instead of an
+`FsFile`. Constructor variants:
+
+```cpp
+explicit ZipFile(const std::string& filePath);  // existing — uses SdFileReader
+ZipFile(const uint8_t* data, size_t size);      // new — uses MemoryReader
+```
+
+The downstream Epub code (`Epub.cpp`) already takes a filepath string; we
+need a second constructor / static factory for memory:
+
+```cpp
+static std::unique_ptr<Epub> Epub::fromMemory(const uint8_t* data, size_t size,
+                                              const std::string& cacheDir);
+```
+
+Internal `tempNcxFile` / `tempNavFile` / `tempCssFile` continue to use the
+SD/LittleFS cache directory — those are *output* paths, not reads from the
+EPUB. They already live under the LittleFS cache root (`SNAPIX_CACHE_DIR`)
+so missing SD is fine for embedded books.
+
+Scope estimate: ~3-4 hours. Touches `lib/ZipFile/{ZipFile.h,ZipFile.cpp}`,
+adds `lib/ZipFile/src/RandomAccessReader.h`, adds one Epub factory,
+threads through `ContentHandle` constructor for memory mode.
+
+### Option B — full StorageFile abstraction
+
+Would also enable reading user-uploaded books from LittleFS, but that's
+~6 hr of refactor across 117+ FsFile call sites. Out of scope for the
+"survival library" goal — covered by the earlier session note.
+
+## UI integration
+
+`HomeState` currently surfaces "File" → opens `FileListState` at SD root.
+Add a peer entry "Built-in":
+
+- Visible only when `kEmbeddedBookCount > 0` (compile-time)
+- Opens a new lightweight state `BuiltinBooksState` (or reuses
+  `FileListState` with a `Source::Embedded` mode)
+- Each row shows `kEmbeddedBooks[i].title` + size
+- Selecting fires the existing reader-open transition with a synthetic
+  path like `mem://<index>` that `ReaderState::enter()` recognises and
+  routes to `Epub::fromMemory(kEmbeddedBooks[i].data, …)`
+
+`ProgressManager` / `BookmarkManager` need a key that's stable across
+boots: use `mem://<sanitised-title>` as the lookup key, persist in
+LittleFS (cache root) since SD may be absent. Re-test that opening a
+memory book and reopening preserves the last page.
+
+## Cache invariants
+
+The Epub cache key today is `std::hash(filepath)`. For memory books we
+want determinism across reboots regardless of where the book lands in
+memory, so the key must derive from *content*, not from a pointer.
+Recommend FNV-1a of `(title, size, first 64 B of data)` — fast and
+stable, low collision risk for the small embedded corpus.
+
+## Testing checklist (when implementing)
+
+- [ ] Build pipeline regenerates `embedded_books.h` on EPUB add/remove
+- [ ] Empty `assets/embedded-books/` produces a valid empty manifest
+- [ ] Firmware compiles + flashes with 1 small EPUB embedded
+- [ ] Home shows "Built-in" entry; selecting opens picker
+- [ ] Picker shows correct title + size; selecting opens reader
+- [ ] First open builds spine/TOC cache to LittleFS (not SD)
+- [ ] Re-open after power cycle resumes at last page
+- [ ] Bookmarks land in LittleFS keyed by content hash
+- [ ] SD card still works normally when present (no regression)
+- [ ] Font cycling + Go-to-page work in embedded-book reader (same
+      ReaderState code path)
