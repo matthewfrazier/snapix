@@ -27,6 +27,12 @@ struct EpubProvider {
   EpubProvider& operator=(EpubProvider&&) = default;
 
   Result<void> open(const char* path, const char* cacheDir);
+  // Open an EPUB from a memory buffer (e.g. a PROGMEM byte array baked in
+  // by scripts/embed-books.py). `syntheticPath` is the stable identifier
+  // used for cache keys and bookmark/progress lookup — pass the book
+  // title or a slug.
+  Result<void> openFromMemory(const uint8_t* data, size_t size,
+                              const char* syntheticPath, const char* cacheDir);
   void close();
 
   uint32_t pageCount() const;

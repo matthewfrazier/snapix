@@ -14,7 +14,7 @@
 
 struct ZipInflateCtx {
   InflateReader reader;  // Must be first — callback casts uzlib_uncomp* to ZipInflateCtx*
-  FsFile* file = nullptr;
+  RandomAccessReader* src = nullptr;
   size_t fileRemaining = 0;
   uint8_t* readBuf = nullptr;
   size_t readBufSize = 0;
@@ -32,7 +32,7 @@ int zipReadCallback(uzlib_uncomp* uncomp) {
   if (ctx->fileRemaining == 0) return -1;
 
   const size_t toRead = ctx->fileRemaining < ctx->readBufSize ? ctx->fileRemaining : ctx->readBufSize;
-  const int readResult = ctx->file->read(ctx->readBuf, toRead);
+  const int readResult = ctx->src->read(ctx->readBuf, toRead);
   if (readResult <= 0) return -1;
 
   const size_t bytesRead = static_cast<size_t>(readResult);
@@ -56,44 +56,44 @@ bool ZipFile::loadAllFileStatSlims() {
     return false;
   }
 
-  file.seek(zipDetails.centralDirOffset);
+  reader->seek(zipDetails.centralDirOffset);
 
   uint32_t sig;
   char itemName[256];
   fileStatSlimCache.clear();
   fileStatSlimCache.reserve(zipDetails.totalEntries);
 
-  while (file.available()) {
-    file.read(&sig, 4);
+  while (reader->available()) {
+    reader->read(&sig, 4);
     if (sig != 0x02014b50) break;  // End of list
 
     FileStatSlim fileStat = {};
 
-    file.seekCur(6);
-    file.read(&fileStat.method, 2);
-    file.seekCur(8);
-    file.read(&fileStat.compressedSize, 4);
-    file.read(&fileStat.uncompressedSize, 4);
+    reader->seekCur(6);
+    reader->read(&fileStat.method, 2);
+    reader->seekCur(8);
+    reader->read(&fileStat.compressedSize, 4);
+    reader->read(&fileStat.uncompressedSize, 4);
     uint16_t nameLen, m, k;
-    file.read(&nameLen, 2);
-    file.read(&m, 2);
-    file.read(&k, 2);
-    file.seekCur(8);
-    file.read(&fileStat.localHeaderOffset, 4);
+    reader->read(&nameLen, 2);
+    reader->read(&m, 2);
+    reader->read(&k, 2);
+    reader->seekCur(8);
+    reader->read(&fileStat.localHeaderOffset, 4);
 
     // Bounds check to prevent buffer overflow
     if (nameLen >= 255) {
-      file.seekCur(nameLen + m + k);  // Skip this entry entirely
+      reader->seekCur(nameLen + m + k);  // Skip this entry entirely
       continue;
     }
 
-    file.read(itemName, nameLen);
+    reader->read(itemName, nameLen);
     itemName[nameLen] = '\0';
 
     fileStatSlimCache.emplace(itemName, fileStat);
 
     // Skip the rest of this entry (extra field + comment)
-    file.seekCur(m + k);
+    reader->seekCur(m + k);
   }
 
   if (!wasOpen) {
@@ -124,35 +124,35 @@ bool ZipFile::loadFileStatSlim(const char* filename, FileStatSlim* fileStat) {
     return false;
   }
 
-  file.seek(zipDetails.centralDirOffset);
+  reader->seek(zipDetails.centralDirOffset);
 
   uint32_t sig;
   char itemName[256];
   bool found = false;
 
-  while (file.available()) {
-    file.read(&sig, 4);
+  while (reader->available()) {
+    reader->read(&sig, 4);
     if (sig != 0x02014b50) break;  // End of list
 
-    file.seekCur(6);
-    file.read(&fileStat->method, 2);
-    file.seekCur(8);
-    file.read(&fileStat->compressedSize, 4);
-    file.read(&fileStat->uncompressedSize, 4);
+    reader->seekCur(6);
+    reader->read(&fileStat->method, 2);
+    reader->seekCur(8);
+    reader->read(&fileStat->compressedSize, 4);
+    reader->read(&fileStat->uncompressedSize, 4);
     uint16_t nameLen, m, k;
-    file.read(&nameLen, 2);
-    file.read(&m, 2);
-    file.read(&k, 2);
-    file.seekCur(8);
-    file.read(&fileStat->localHeaderOffset, 4);
+    reader->read(&nameLen, 2);
+    reader->read(&m, 2);
+    reader->read(&k, 2);
+    reader->seekCur(8);
+    reader->read(&fileStat->localHeaderOffset, 4);
 
     // Bounds check to prevent buffer overflow
     if (nameLen >= 255) {
-      file.seekCur(nameLen + m + k);  // Skip this entry entirely
+      reader->seekCur(nameLen + m + k);  // Skip this entry entirely
       continue;
     }
 
-    file.read(itemName, nameLen);
+    reader->read(itemName, nameLen);
     itemName[nameLen] = '\0';
 
     if (strcmp(itemName, filename) == 0) {
@@ -161,7 +161,7 @@ bool ZipFile::loadFileStatSlim(const char* filename, FileStatSlim* fileStat) {
     }
 
     // Skip the rest of this entry (extra field + comment)
-    file.seekCur(m + k);
+    reader->seekCur(m + k);
   }
 
   if (!wasOpen) {
@@ -181,8 +181,8 @@ long ZipFile::getDataOffset(const FileStatSlim& fileStat) {
   uint8_t pLocalHeader[localHeaderSize];
   const uint64_t fileOffset = fileStat.localHeaderOffset;
 
-  file.seek(fileOffset);
-  const int read = file.read(pLocalHeader, localHeaderSize);
+  reader->seek(fileOffset);
+  const int read = reader->read(pLocalHeader, localHeaderSize);
   if (!wasOpen) {
     close();
   }
@@ -213,7 +213,7 @@ bool ZipFile::loadZipDetails() {
     return false;
   }
 
-  const size_t fileSize = file.size();
+  const size_t fileSize = reader->size();
   if (fileSize < 22) {
     LOG_ERR(TAG, "File too small to be a valid zip");
     if (!wasOpen) {
@@ -234,8 +234,8 @@ bool ZipFile::loadZipDetails() {
     return false;
   }
 
-  file.seek(fileSize - scanRange);
-  file.read(buffer, scanRange);
+  reader->seek(fileSize - scanRange);
+  reader->read(buffer, scanRange);
 
   // Scan backwards for the signature
   int foundOffset = -1;
@@ -279,15 +279,25 @@ uint16_t ZipFile::getTotalEntries() {
 }
 
 bool ZipFile::open() {
-  if (!SdMan.openFileForRead("ZIP", filePath, file)) {
-    return false;
+  // Memory-backed (filePath empty): reader was constructed up front by the
+  // memory ctor and is already "open". Nothing to do.
+  if (reader && reader->isOpen()) return true;
+
+  // SD-backed (filePath set): construct an SD reader on demand and open it.
+  // We do this lazily so that the SdMan call only happens when actually
+  // reading — same lifecycle the original `FsFile file` had.
+  if (filePath.empty()) {
+    return false;  // No backing source.
   }
+  auto sdr = std::make_unique<SdRandomAccessReader>(filePath, std::string("ZIP"));
+  if (!sdr->open()) return false;
+  reader = std::move(sdr);
   return true;
 }
 
 bool ZipFile::close() {
-  if (file) {
-    file.close();
+  if (reader) {
+    reader->close();
   }
   return true;
 }
@@ -319,36 +329,36 @@ int ZipFile::fillUncompressedSizes(std::vector<SizeTarget>& targets, std::vector
     return 0;
   }
 
-  file.seek(zipDetails.centralDirOffset);
+  reader->seek(zipDetails.centralDirOffset);
 
   uint32_t sig;
   char itemName[256];
   int matched = 0;
 
-  while (file.available()) {
-    if (file.read(&sig, 4) != 4) break;
+  while (reader->available()) {
+    if (reader->read(&sig, 4) != 4) break;
     if (sig != 0x02014b50) break;  // End of central directory
 
     // Skip: version made by (2), version needed (2), flags (2), method (2), time (2), date (2), crc32 (4)
-    file.seekCur(16);
+    reader->seekCur(16);
     // Skip compressedSize (4), read uncompressedSize (4)
-    file.seekCur(4);
+    reader->seekCur(4);
     uint32_t uncompressedSize;
-    if (file.read(&uncompressedSize, 4) != 4) break;
+    if (reader->read(&uncompressedSize, 4) != 4) break;
     uint16_t nameLen, m, k;
-    if (file.read(&nameLen, 2) != 2) break;
-    if (file.read(&m, 2) != 2) break;
-    if (file.read(&k, 2) != 2) break;
+    if (reader->read(&nameLen, 2) != 2) break;
+    if (reader->read(&m, 2) != 2) break;
+    if (reader->read(&k, 2) != 2) break;
     // Skip: comment len already read in k, disk# (2), internal attr (2), external attr (4), local header offset (4)
-    file.seekCur(12);
+    reader->seekCur(12);
 
     // Bounds check to prevent buffer overflow
     if (nameLen >= 255) {
-      file.seekCur(nameLen + m + k);  // Skip this entry entirely
+      reader->seekCur(nameLen + m + k);  // Skip this entry entirely
       continue;
     }
 
-    if (file.read(itemName, nameLen) != nameLen) break;
+    if (reader->read(itemName, nameLen) != nameLen) break;
     itemName[nameLen] = '\0';
 
     // Compute hash on-the-fly from filename
@@ -368,7 +378,7 @@ int ZipFile::fillUncompressedSizes(std::vector<SizeTarget>& targets, std::vector
     }
 
     // Skip the rest of this entry (extra field + comment)
-    file.seekCur(m + k);
+    reader->seekCur(m + k);
   }
 
   if (!wasOpen) {
@@ -405,33 +415,33 @@ int ZipFile::findFirstExisting(const char* const* paths, int pathCount) {
   }
   std::sort(targets.begin(), targets.end());
 
-  file.seek(zipDetails.centralDirOffset);
+  reader->seek(zipDetails.centralDirOffset);
 
   uint32_t sig;
   char itemName[256];
   int foundIndex = -1;
   int lowestPriority = pathCount;  // Lower index = higher priority
 
-  while (file.available()) {
-    if (file.read(&sig, 4) != 4) break;
+  while (reader->available()) {
+    if (reader->read(&sig, 4) != 4) break;
     if (sig != 0x02014b50) break;  // End of central directory
 
     // Skip to name length (skip 24 bytes from after signature)
-    if (!file.seekCur(24)) break;
+    if (!reader->seekCur(24)) break;
     uint16_t nameLen, m, k;
-    if (file.read(&nameLen, 2) != 2) break;
-    if (file.read(&m, 2) != 2) break;
-    if (file.read(&k, 2) != 2) break;
+    if (reader->read(&nameLen, 2) != 2) break;
+    if (reader->read(&m, 2) != 2) break;
+    if (reader->read(&k, 2) != 2) break;
     // Skip remaining header (12 bytes)
-    if (!file.seekCur(12)) break;
+    if (!reader->seekCur(12)) break;
 
     // Bounds check to prevent buffer overflow
     if (nameLen > 255) {
-      file.seekCur(nameLen + m + k);
+      reader->seekCur(nameLen + m + k);
       continue;
     }
 
-    if (file.read(itemName, nameLen) != nameLen) break;
+    if (reader->read(itemName, nameLen) != nameLen) break;
     itemName[nameLen] = '\0';
 
     // Compute hash on-the-fly from filename
@@ -455,7 +465,7 @@ int ZipFile::findFirstExisting(const char* const* paths, int pathCount) {
     }
 
     // Skip the rest of this entry (extra field + comment)
-    file.seekCur(m + k);
+    reader->seekCur(m + k);
   }
 
   if (!wasOpen) {
@@ -491,7 +501,7 @@ uint8_t* ZipFile::readFileToMemory(const char* filename, size_t* size, const boo
     return nullptr;
   }
 
-  file.seek(fileOffset);
+  reader->seek(fileOffset);
 
   const auto deflatedDataSize = fileStat.compressedSize;
   const auto inflatedDataSize = fileStat.uncompressedSize;
@@ -507,7 +517,7 @@ uint8_t* ZipFile::readFileToMemory(const char* filename, size_t* size, const boo
 
   if (fileStat.method == ZIP_METHOD_STORED) {
     // no deflation, just read content
-    const int dataRead = file.read(data, inflatedDataSize);
+    const int dataRead = reader->read(data, inflatedDataSize);
     if (!wasOpen) {
       close();
     }
@@ -530,7 +540,7 @@ uint8_t* ZipFile::readFileToMemory(const char* filename, size_t* size, const boo
       return nullptr;
     }
 
-    const int dataRead = file.read(deflatedData, deflatedDataSize);
+    const int dataRead = reader->read(deflatedData, deflatedDataSize);
     if (!wasOpen) {
       close();
     }
@@ -624,7 +634,7 @@ ZipFile::StreamReadResult ZipFile::readFileToStreamDetailed(const char* filename
     return StreamReadResult::InvalidOffset;
   }
 
-  file.seek(fileOffset);
+  reader->seek(fileOffset);
   const auto deflatedDataSize = fileStat.compressedSize;
   const auto inflatedDataSize = fileStat.uncompressedSize;
 
@@ -655,7 +665,7 @@ ZipFile::StreamReadResult ZipFile::readFileToStreamDetailed(const char* filename
         delay(1);
       }
 
-      const int readResult = file.read(buffer, remaining < chunkSize ? remaining : chunkSize);
+      const int readResult = reader->read(buffer, remaining < chunkSize ? remaining : chunkSize);
       if (readResult <= 0) {
         LOG_ERR(TAG, "Could not read more bytes");
         free(buffer);
@@ -704,7 +714,7 @@ ZipFile::StreamReadResult ZipFile::readFileToStreamDetailed(const char* filename
     }
 
     ZipInflateCtx ctx;
-    ctx.file = &file;
+    ctx.src = reader.get();
     ctx.fileRemaining = deflatedDataSize;
     ctx.readBuf = fileReadBuffer;
     ctx.readBufSize = chunkSize;

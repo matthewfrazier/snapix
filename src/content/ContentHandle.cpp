@@ -8,9 +8,19 @@
 #include <Xtc.h>
 
 #include <cstring>  // For memset
+#include <cstdlib>  // For atoi
 #include <new>      // For placement new
 
+#include "../embedded_books.h"
+
 namespace snapix {
+
+namespace {
+// Synthetic path scheme for in-flash books baked by scripts/embed-books.py.
+// Format: "embedded:N" where N is the index into kEmbeddedBooks[].
+constexpr const char* kEmbeddedPrefix = "embedded:";
+constexpr size_t kEmbeddedPrefixLen = 9;
+}  // namespace
 
 // Static empty metadata
 ContentMetadata ContentHandle::emptyMetadata_ = {};
@@ -89,6 +99,23 @@ void ContentHandle::constructProvider(ContentType newType) {
 Result<void> ContentHandle::open(const char* path, const char* cacheDir) {
   // Close any existing content
   close();
+
+  // Embedded-book shortcut: paths of the form "embedded:N" select a
+  // PROGMEM byte array baked into firmware via scripts/embed-books.py.
+  // No SD / LittleFS read happens here — the array is mmap'd flash.
+  if (path != nullptr && strncmp(path, kEmbeddedPrefix, kEmbeddedPrefixLen) == 0) {
+    int idx = atoi(path + kEmbeddedPrefixLen);
+    if (idx < 0 || static_cast<size_t>(idx) >= kEmbeddedBookCount) {
+      return ErrVoid(Error::FileNotFound);
+    }
+    constructProvider(ContentType::Epub);
+    const auto& book = kEmbeddedBooks[idx];
+    auto result = epub.openFromMemory(book.data, book.size, book.title, cacheDir);
+    if (!result.ok()) {
+      destroyActive();
+    }
+    return result;
+  }
 
   // Detect format
   ContentType detectedType = detectContentType(path);

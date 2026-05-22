@@ -2,9 +2,12 @@
 #include <SdFat.h>
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#include "RandomAccessReader.h"
 
 class ZipFile {
  public:
@@ -58,8 +61,8 @@ class ZipFile {
   }
 
  private:
-  const std::string& filePath;
-  FsFile file;
+  std::string filePath;
+  std::unique_ptr<RandomAccessReader> reader;
   ZipDetails zipDetails = {0, 0, false};
   std::unordered_map<std::string, FileStatSlim> fileStatSlimCache;
 
@@ -68,11 +71,17 @@ class ZipFile {
   bool loadZipDetails();
 
  public:
+  // SD-backed: opens the path via SdMan when open() is called.
   explicit ZipFile(const std::string& filePath) : filePath(filePath) {}
+  // Memory-backed: reads bytes from the provided buffer. Useful for EPUBs
+  // embedded in firmware via scripts/embed-books.py. The buffer must
+  // outlive this ZipFile (PROGMEM byte arrays satisfy that trivially).
+  ZipFile(const uint8_t* data, size_t size)
+      : filePath(), reader(std::make_unique<MemoryRandomAccessReader>(data, size)) {}
   ~ZipFile() = default;
   // Zip file can be opened and closed by hand in order to allow for quick calculation of inflated file size
   // It is NOT recommended to pre-open it for any kind of inflation due to memory constraints
-  bool isOpen() const { return !!file; }
+  bool isOpen() const { return reader && reader->isOpen(); }
   bool open();
   bool close();
   bool loadAllFileStatSlims();

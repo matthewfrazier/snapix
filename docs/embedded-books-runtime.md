@@ -1,8 +1,10 @@
-# Embedded books — runtime design (handoff)
+# Embedded books — runtime design + status
 
-The build pipeline is in place (`scripts/embed-books.py` + `assets/embedded-books/`)
-but the *runtime* side isn't wired yet. This doc captures the design so the
-next session can implement without re-derivation.
+The build pipeline (`scripts/embed-books.py` + `assets/embedded-books/`) is
+in place AND the runtime read path is now wired through the Epub layer.
+A live test verified the synthetic-path routing reaches the EPUB parser
+and the first-page render attempt. **One remaining blocker** documented at
+the bottom.
 
 ## What the build delivers
 
@@ -115,6 +117,66 @@ want determinism across reboots regardless of where the book lands in
 memory, so the key must derive from *content*, not from a pointer.
 Recommend FNV-1a of `(title, size, first 64 B of data)` — fast and
 stable, low collision risk for the small embedded corpus.
+
+## What's landed
+
+- **Phase A — `RandomAccessReader` in ZipFile** (`lib/ZipFile/src/`):
+  Abstract interface with two impls: `SdRandomAccessReader` (wraps FsFile
+  via SdMan) and `MemoryRandomAccessReader` (wraps `const uint8_t*`).
+  `ZipFile` now holds a `unique_ptr<RandomAccessReader>` instead of a
+  raw FsFile member; `ZipInflateCtx::src` is the new abstraction.
+- **Phase B — `Epub` memory constructor** (`lib/Epub/src/Epub.{h,cpp}`):
+  New constructor `Epub(data, size, syntheticPath, cacheDir)` plus a
+  `makeZip()` helper that picks the right ZipFile ctor. `memData_`/
+  `memSize_` private fields, explicit move-only.
+- **Phase C — `EpubProvider::openFromMemory`** (`src/content/EpubProvider.{h,cpp}`)
+  and synthetic-path routing in `ContentHandle::open` (`src/content/`):
+  paths of the form `embedded:N` get dispatched to the in-memory open
+  path (where N indexes `kEmbeddedBooks[]`).
+- **Phase D (partial) — Home shortcut** (`src/states/HomeState.cpp`):
+  Up button on Home opens `embedded:0` directly when at least one book
+  is baked in. Multi-book picker still TODO.
+
+## Blocker still standing — Epub cache writes use SdMan
+
+Live test (May 22) confirmed routing works end-to-end up to the parser:
+
+```
+[INF] [HOME]   Opening embedded book 0: <title>
+[INF] [READER] Entering with path: embedded:0
+[INF] [EPUB]   Loading ePub: <title>
+[INF] [EPUB]   Cache not found, building spine/TOC cache
+[ERR] [EPUB]   Failed to create cache dir: /cache/epub_NNNN
+[ERR] [BMC]    Failed to open file for writing: /cache/epub_NNNN/spine.bin.tmp
+[ERR] [READER] Failed to open content: Parse failed
+```
+
+`Epub::load()` writes its parsed spine/TOC/NCX/NAV/CSS into `cachePath`
+(default `/cache/epub_<hash>`) using direct `SdMan.mkdir` / `SdMan.openFileForWrite`
+calls (`lib/Epub/src/Epub.cpp` lines ~437–477 and the temp-file paths
+around lines 156/231/302). On a device without SD, every one of those
+fails. The `config.h` comment claims the page cache lives on LittleFS as
+of v2.0.60, but the Epub *metadata* cache code still calls `SdMan` here.
+
+### Fix outline (next session)
+
+Two reasonable options:
+
+1. **Migrate Epub's cache writes to LittleFS-only.** The cache files are
+   internal scratch — there's no reason they must live on SD. Replace
+   the ~10 `SdMan.*` cache call sites in `Epub.cpp` and
+   `BookMetadataCache.cpp` with Arduino `LittleFS.*` equivalents. The
+   `FsFile` writes become `fs::File` writes (different type but same
+   read/write/close shape for these scratch uses). Scope: ~1-2 hours,
+   contained to two files.
+
+2. **Route SdMan calls through a fallback when SD is absent.** Adapter
+   inside `SDCardManager.cpp` that detects unmounted-SD and substitutes
+   LittleFS for paths under `/cache/`. More invasive (changes FsFile
+   semantics) but doesn't touch Epub code. Probably worse — duplicates
+   the SD/LittleFS abstraction problem we just navigated.
+
+Recommend option 1.
 
 ## Testing checklist (when implementing)
 

@@ -60,6 +60,13 @@ bool hrefsEquivalent(const std::string& lhs, const std::string& rhs) {
 }
 }  // namespace
 
+ZipFile Epub::makeZip() const {
+  if (memData_ != nullptr) {
+    return ZipFile(memData_, memSize_);
+  }
+  return ZipFile(filepath);
+}
+
 bool Epub::findContentOpfFile(std::string* contentOpfFile) const {
   const auto containerPath = "META-INF/container.xml";
   size_t containerSize;
@@ -561,7 +568,7 @@ bool Epub::generateCoverPreviewBmp() const {
   };
   constexpr int commonCoverPathsCount = sizeof(commonCoverPaths) / sizeof(commonCoverPaths[0]);
 
-  ZipFile zip(filepath);
+  ZipFile zip = makeZip();
   const int foundIndex = zip.findFirstExisting(commonCoverPaths, commonCoverPathsCount);
   if (foundIndex >= 0) {
     const char* path = commonCoverPaths[foundIndex];
@@ -800,7 +807,7 @@ bool Epub::generateCoverBmp(bool use1BitDithering) const {
   constexpr int commonCoverPathsCount = sizeof(commonCoverPaths) / sizeof(commonCoverPaths[0]);
 
   // Use single ZipFile instance with batch lookup for efficiency
-  ZipFile zip(filepath);
+  ZipFile zip = makeZip();
   const int foundIndex = zip.findFirstExisting(commonCoverPaths, commonCoverPathsCount);
   if (foundIndex >= 0) {
     const char* path = commonCoverPaths[foundIndex];
@@ -903,7 +910,7 @@ uint8_t* Epub::readItemContentsToBytes(const std::string& itemHref, size_t* size
 
   const std::string path = FsHelpers::normalisePath(itemHref);
 
-  const auto content = ZipFile(filepath).readFileToMemory(path.c_str(), size, trailingNullByte);
+  const auto content = makeZip().readFileToMemory(path.c_str(), size, trailingNullByte);
   if (!content) {
     LOG_ERR(TAG, "Failed to read item %s", path.c_str());
     return nullptr;
@@ -944,7 +951,7 @@ Epub::ItemReadResult Epub::readItemContentsToStreamDetailed(const std::string& i
   // encoded characters and fragment identifiers.  Decode before ZIP lookup.
   const std::string path = FsHelpers::normalisePath(
       FsHelpers::percentDecode(FsHelpers::stripQueryAndFragment(itemHref)));
-  switch (ZipFile(filepath).readFileToStreamDetailed(path.c_str(), out, chunkSize, dictBuffer, shouldAbort)) {
+  switch (makeZip().readFileToStreamDetailed(path.c_str(), out, chunkSize, dictBuffer, shouldAbort)) {
     case ZipFile::StreamReadResult::Success:
       return ItemReadResult::Success;
     case ZipFile::StreamReadResult::Aborted:
@@ -975,7 +982,7 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
 
 bool Epub::getItemSize(const std::string& itemHref, size_t* size) const {
   const std::string path = FsHelpers::normalisePath(itemHref);
-  return ZipFile(filepath).getInflatedFileSize(path.c_str(), size);
+  return makeZip().getInflatedFileSize(path.c_str(), size);
 }
 
 int Epub::getSpineItemsCount() const {

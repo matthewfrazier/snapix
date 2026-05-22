@@ -13,6 +13,7 @@
 #include "../config.h"
 #include "../core/BootMode.h"
 #include "../core/Core.h"
+#include "../embedded_books.h"
 #include "Battery.h"
 #include "FontManager.h"
 #include "MappedInputManager.h"
@@ -150,9 +151,21 @@ StateTransition HomeState::update(Core& core) {
             return StateTransition::to(StateId::Settings);
 
           case Button::Up:
+            // Embedded-books shortcut: opens the first PROGMEM-baked EPUB
+            // (assets/embedded-books/, see scripts/embed-books.py). Lets
+            // the device read with no SD card present. Multi-book picker
+            // is future work — see docs/embedded-books-runtime.md.
+            if (kEmbeddedBookCount > 0) {
+              snprintf(core.buf.path, sizeof(core.buf.path), "embedded:0");
+              core.pendingDirectReaderTransition = true;
+              core.pendingReaderReturnState = StateId::Home;
+              LOG_INF(TAG, "Opening embedded book 0: %s", kEmbeddedBooks[0].title);
+              return StateTransition::to(StateId::Reader);
+            }
+            break;
           case Button::Down:
           case Button::Power:
-            // Side buttons unused on home screen
+            // Other side buttons unused on home screen
             break;
         }
         break;
