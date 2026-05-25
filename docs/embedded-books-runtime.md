@@ -137,7 +137,35 @@ stable, low collision risk for the small embedded corpus.
   Up button on Home opens `embedded:0` directly when at least one book
   is baked in. Multi-book picker still TODO.
 
-## Blocker still standing — Epub cache writes use SdMan
+## Phase E (this session) — Epub metadata cache migrated to LittleFS
+
+`setupCacheDir`, `parseTocNcxFile`, `parseTocNavFile`, `parseCssFiles`,
+plus `BookMetadataCache` and `ContentOpfParser` (all the metadata-cache
+sites in the parse path) now use `fs::File` + `LittleFS.*` instead of
+`FsFile` + `SdMan.*`. Adds `ensureLfsDir` / `removeLfsTree` helpers in
+`Epub.cpp` for recursive mkdir/rmdir (Arduino LittleFS is non-recursive).
+
+This was always the intent of v2.0.60 per `config.h` — the path
+`/cache/epub_<hash>/` is on the LittleFS root, not SD, and the SdMan
+calls were the lingering bug.
+
+## Next migration tier — chapter rendering
+
+Page-render path still uses SdMan for cache file I/O:
+
+- `lib/PageCache/src/EpubChapterParser.cpp` — writes the prepared
+  chapter HTML (`/cache/epub_X/chapters/N.src.html` and `.norm.html`).
+  ~10 SdMan call sites; quarantine logic on corrupt cache.
+- `lib/Epub/src/Epub/parsers/ChapterHtmlSlimParser.cpp` — reads the
+  prepared HTML for rendering. ~24 sites including image-cache writes
+  (`/cache/epub_X/images/...bmp` + `.failed` markers).
+- `lib/Epub/src/Epub/css/CssParser.cpp` — `parseFile()` opens via
+  SdMan; CSS just doesn't apply on embedded books right now (non-fatal).
+
+Same migration pattern as Phase E: replace `FsFile` with `fs::File`,
+`SdMan.*` with `LittleFS.*`. Estimate 1-2 hours.
+
+## Original blocker (pre-Phase-E) — Epub cache writes use SdMan
 
 Live test (May 22) confirmed routing works end-to-end up to the parser:
 

@@ -1,5 +1,6 @@
 #include "Epub.h"
 
+#include <LittleFS.h>  // Must be before SdFat to avoid FILE_READ/FILE_WRITE redefinition.
 #include <CoverHelpers.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
@@ -17,6 +18,55 @@
 #include "Epub/parsers/TocNcxParser.h"
 
 extern GfxRenderer renderer;
+
+namespace {
+// Recursive mkdir for LittleFS — the Arduino LittleFS wrapper only creates
+// the leaf, so we walk the path and ensure every parent exists. Idempotent;
+// returns true if the directory exists by the time we return.
+bool ensureLfsDir(const std::string& path) {
+  if (path.empty() || path == "/") return true;
+  if (LittleFS.exists(path.c_str())) return true;
+  // Make sure the parent exists first.
+  const auto slash = path.find_last_of('/');
+  if (slash != std::string::npos && slash > 0) {
+    if (!ensureLfsDir(path.substr(0, slash))) return false;
+  }
+  return LittleFS.mkdir(path.c_str());
+}
+
+// Recursive remove for LittleFS (Arduino LittleFS::rmdir is non-recursive).
+bool removeLfsTree(const std::string& path) {
+  if (!LittleFS.exists(path.c_str())) return true;
+  fs::File dir = LittleFS.open(path.c_str());
+  if (!dir) return false;
+  if (!dir.isDirectory()) {
+    dir.close();
+    return LittleFS.remove(path.c_str());
+  }
+  fs::File entry = dir.openNextFile();
+  while (entry) {
+    std::string child = path;
+    if (!child.empty() && child.back() != '/') child.push_back('/');
+    child += entry.name();
+    const bool isDir = entry.isDirectory();
+    entry.close();
+    if (isDir) {
+      if (!removeLfsTree(child)) {
+        dir.close();
+        return false;
+      }
+    } else {
+      if (!LittleFS.remove(child.c_str())) {
+        dir.close();
+        return false;
+      }
+    }
+    entry = dir.openNextFile();
+  }
+  dir.close();
+  return LittleFS.rmdir(path.c_str());
+}
+}  // namespace
 
 namespace {
 uint8_t* sharedZipDictBuffer() {
@@ -160,8 +210,9 @@ bool Epub::parseTocNcxFile() const {
   LOG_INF(TAG, "Parsing toc ncx file: %s", tocNcxItem.c_str());
 
   const auto tmpNcxPath = getCachePath() + "/toc.ncx";
-  FsFile tempNcxFile;
-  if (!SdMan.openFileForWrite("EBP", tmpNcxPath, tempNcxFile)) {
+  fs::File tempNcxFile = LittleFS.open(tmpNcxPath.c_str(), FILE_WRITE);
+  if (!tempNcxFile) {
+    LOG_ERR(TAG, "Failed to open temp ncx for write: %s", tmpNcxPath.c_str());
     return false;
   }
   if (!readItemContentsToStream(tocNcxItem, tempNcxFile, 1024, sharedZipDictBuffer())) {
@@ -169,7 +220,9 @@ bool Epub::parseTocNcxFile() const {
     return false;
   }
   tempNcxFile.close();
-  if (!SdMan.openFileForRead("EBP", tmpNcxPath, tempNcxFile)) {
+  tempNcxFile = LittleFS.open(tmpNcxPath.c_str(), FILE_READ);
+  if (!tempNcxFile) {
+    LOG_ERR(TAG, "Failed to reopen temp ncx for read: %s", tmpNcxPath.c_str());
     return false;
   }
   const auto ncxSize = tempNcxFile.size();
@@ -211,7 +264,7 @@ bool Epub::parseTocNcxFile() const {
 
   free(ncxBuffer);
   tempNcxFile.close();
-  SdMan.remove(tmpNcxPath.c_str());
+  LittleFS.remove(tmpNcxPath.c_str());
 
   LOG_INF(TAG, "Parsed TOC items");
   return true;
@@ -227,8 +280,9 @@ bool Epub::parseTocNavFile() const {
   LOG_INF(TAG, "Parsing toc nav file: %s", tocNavItem.c_str());
 
   const auto tmpNavPath = getCachePath() + "/toc.nav";
-  FsFile tempNavFile;
-  if (!SdMan.openFileForWrite("EBP", tmpNavPath, tempNavFile)) {
+  fs::File tempNavFile = LittleFS.open(tmpNavPath.c_str(), FILE_WRITE);
+  if (!tempNavFile) {
+    LOG_ERR(TAG, "Failed to open temp nav for write: %s", tmpNavPath.c_str());
     return false;
   }
   if (!readItemContentsToStream(tocNavItem, tempNavFile, 1024, sharedZipDictBuffer())) {
@@ -236,7 +290,9 @@ bool Epub::parseTocNavFile() const {
     return false;
   }
   tempNavFile.close();
-  if (!SdMan.openFileForRead("EBP", tmpNavPath, tempNavFile)) {
+  tempNavFile = LittleFS.open(tmpNavPath.c_str(), FILE_READ);
+  if (!tempNavFile) {
+    LOG_ERR(TAG, "Failed to reopen temp nav for read: %s", tmpNavPath.c_str());
     return false;
   }
   const auto navSize = tempNavFile.size();
@@ -280,7 +336,7 @@ bool Epub::parseTocNavFile() const {
 
   free(navBuffer);
   tempNavFile.close();
-  SdMan.remove(tmpNavPath.c_str());
+  LittleFS.remove(tmpNavPath.c_str());
 
   LOG_INF(TAG, "Parsed TOC nav items");
   return true;
@@ -298,27 +354,30 @@ bool Epub::parseCssFiles() {
     // Extract CSS file to temp location
     const auto tmpCssPath = getCachePath() + "/.tmp_css.css";
 
-    FsFile tempCssFile;
-    if (!SdMan.openFileForWrite("EBP", tmpCssPath, tempCssFile)) {
-      LOG_ERR(TAG, "Failed to create temp CSS file");
+    fs::File tempCssFile = LittleFS.open(tmpCssPath.c_str(), FILE_WRITE);
+    if (!tempCssFile) {
+      LOG_ERR(TAG, "Failed to create temp CSS file: %s", tmpCssPath.c_str());
       continue;
     }
 
     if (!readItemContentsToStream(cssHref, tempCssFile, 1024, sharedZipDictBuffer())) {
       LOG_ERR(TAG, "Failed to extract CSS: %s", cssHref.c_str());
       tempCssFile.close();
-      SdMan.remove(tmpCssPath.c_str());
+      LittleFS.remove(tmpCssPath.c_str());
       continue;
     }
     tempCssFile.close();
 
-    // Parse the CSS file
+    // Parse the CSS file. CssParser::parseFile currently opens via SdMan;
+    // for embedded books (no SD) this will fail and CSS won't apply. That
+    // is non-fatal — default styling renders fine. Migrating CssParser to
+    // LittleFS is a follow-up.
     if (!cssParser_->parseFile(tmpCssPath.c_str())) {
       LOG_ERR(TAG, "Failed to parse CSS: %s", cssHref.c_str());
     }
 
     // Clean up temp file
-    SdMan.remove(tmpCssPath.c_str());
+    LittleFS.remove(tmpCssPath.c_str());
   }
 
   LOG_INF(TAG, "Parsed CSS files, %d style rules loaded", static_cast<int>(cssParser_->getStyleCount()));
@@ -439,7 +498,9 @@ bool Epub::clearCache() const {
     return true;
   }
 
-  if (!SdMan.removeDir(cachePath.c_str())) {
+  // Per config.h: cachePath ("/cache/epub_…") lives on LittleFS as of v2.0.60.
+  // The old SdMan.removeDir call was vestigial — wipe via LittleFS instead.
+  if (!removeLfsTree(cachePath)) {
     LOG_ERR(TAG, "Failed to clear cache");
     return false;
   }
@@ -449,35 +510,14 @@ bool Epub::clearCache() const {
 }
 
 void Epub::setupCacheDir() const {
-  if (!SdMan.exists(cachePath.c_str())) {
-    if (!SdMan.mkdir(cachePath.c_str())) {
-      LOG_ERR(TAG, "Failed to create cache dir: %s", cachePath.c_str());
-    }
-  }
-
-  // Create sections subdirectory for page cache
-  const auto sectionsDir = cachePath + "/sections";
-  if (!SdMan.exists(sectionsDir.c_str())) {
-    if (!SdMan.mkdir(sectionsDir.c_str())) {
-      LOG_ERR(TAG, "Failed to create sections dir: %s", sectionsDir.c_str());
-    }
-  }
-
-  // Create chapters subdirectory for prepared chapter HTML
-  const auto chaptersDir = cachePath + "/chapters";
-  if (!SdMan.exists(chaptersDir.c_str())) {
-    if (!SdMan.mkdir(chaptersDir.c_str())) {
-      LOG_ERR(TAG, "Failed to create chapters dir: %s", chaptersDir.c_str());
-    }
-  }
-
-  // Create images subdirectory for cached images
-  const auto imagesDir = cachePath + "/images";
-  if (!SdMan.exists(imagesDir.c_str())) {
-    if (!SdMan.mkdir(imagesDir.c_str())) {
-      LOG_ERR(TAG, "Failed to create images dir: %s", imagesDir.c_str());
-    }
-  }
+  // Metadata cache lives on LittleFS — see config.h: v2.0.60 migrated this
+  // off SD so the page-cache path doesn't fight the EPD over the SPI bus.
+  // The embedded-books read path (no SD) also depends on it: with SdMan
+  // unavailable, only LittleFS can host the parsed spine/TOC/CSS scratch.
+  ensureLfsDir(cachePath);
+  ensureLfsDir(cachePath + "/sections");
+  ensureLfsDir(cachePath + "/chapters");
+  ensureLfsDir(cachePath + "/images");
 }
 
 const std::string& Epub::getCachePath() const { return cachePath; }

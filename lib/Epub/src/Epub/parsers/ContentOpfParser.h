@@ -31,7 +31,9 @@ class ContentOpfParser final : public Print {
   XML_Parser parser = nullptr;
   ParserState state = START;
   BookMetadataCache* cache;
-  FsFile tempItemStore;
+  // Scratch file used to defer item-manifest writes until the spine pass
+  // ordering them. Lives on LittleFS (same cache as the other metadata).
+  fs::File tempItemStore;
   std::unordered_map<std::string, std::string> manifestIndex;  // itemId -> href
   std::string coverItemId;
   std::vector<std::string> cssFiles_;

@@ -28,7 +28,7 @@ bool BookMetadataCache::beginContentOpfPass() {
   LOG_DBG(TAG, "Beginning content opf pass");
 
   // Open spine file for writing
-  return SdMan.openFileForWrite("BMC", cachePath + tmpSpineBinFile, spineFile);
+  return (spineFile = LittleFS.open((cachePath + tmpSpineBinFile).c_str(), FILE_WRITE));
 }
 
 bool BookMetadataCache::endContentOpfPass() {
@@ -40,10 +40,10 @@ bool BookMetadataCache::beginTocPass() {
   LOG_DBG(TAG, "Beginning toc pass");
 
   // Open spine file for reading
-  if (!SdMan.openFileForRead("BMC", cachePath + tmpSpineBinFile, spineFile)) {
+  if (!(spineFile = LittleFS.open((cachePath + tmpSpineBinFile).c_str(), FILE_READ))) {
     return false;
   }
-  if (!SdMan.openFileForWrite("BMC", cachePath + tmpTocBinFile, tocFile)) {
+  if (!(tocFile = LittleFS.open((cachePath + tmpTocBinFile).c_str(), FILE_WRITE))) {
     spineFile.close();
     return false;
   }
@@ -84,16 +84,16 @@ bool BookMetadataCache::endWrite() {
 
 bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMetadata& metadata) {
   // Open all three files, writing to meta, reading from spine and toc
-  if (!SdMan.openFileForWrite("BMC", cachePath + bookBinFile, bookFile)) {
+  if (!(bookFile = LittleFS.open((cachePath + bookBinFile).c_str(), FILE_WRITE))) {
     return false;
   }
 
-  if (!SdMan.openFileForRead("BMC", cachePath + tmpSpineBinFile, spineFile)) {
+  if (!(spineFile = LittleFS.open((cachePath + tmpSpineBinFile).c_str(), FILE_READ))) {
     bookFile.close();
     return false;
   }
 
-  if (!SdMan.openFileForRead("BMC", cachePath + tmpTocBinFile, tocFile)) {
+  if (!(tocFile = LittleFS.open((cachePath + tmpTocBinFile).c_str(), FILE_READ))) {
     bookFile.close();
     spineFile.close();
     return false;
@@ -186,23 +186,23 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
 }
 
 bool BookMetadataCache::cleanupTmpFiles() const {
-  if (SdMan.exists((cachePath + tmpSpineBinFile).c_str())) {
-    SdMan.remove((cachePath + tmpSpineBinFile).c_str());
+  if (LittleFS.exists((cachePath + tmpSpineBinFile).c_str())) {
+    LittleFS.remove((cachePath + tmpSpineBinFile).c_str());
   }
-  if (SdMan.exists((cachePath + tmpTocBinFile).c_str())) {
-    SdMan.remove((cachePath + tmpTocBinFile).c_str());
+  if (LittleFS.exists((cachePath + tmpTocBinFile).c_str())) {
+    LittleFS.remove((cachePath + tmpTocBinFile).c_str());
   }
   return true;
 }
 
-uint32_t BookMetadataCache::writeSpineEntry(FsFile& file, const SpineEntry& entry) const {
+uint32_t BookMetadataCache::writeSpineEntry(fs::File& file, const SpineEntry& entry) const {
   const uint32_t pos = file.position();
   serialization::writeString(file, entry.href);
   serialization::writePod(file, entry.tocIndex);
   return pos;
 }
 
-uint32_t BookMetadataCache::writeTocEntry(FsFile& file, const TocEntry& entry) const {
+uint32_t BookMetadataCache::writeTocEntry(fs::File& file, const TocEntry& entry) const {
   const uint32_t pos = file.position();
   serialization::writeString(file, entry.title);
   serialization::writeString(file, entry.href);
@@ -251,7 +251,7 @@ void BookMetadataCache::createTocEntry(const std::string& title, const std::stri
 /* ============= READING / LOADING FUNCTIONS ================ */
 
 bool BookMetadataCache::load() {
-  if (!SdMan.openFileForRead("BMC", cachePath + bookBinFile, bookFile)) {
+  if (!(bookFile = LittleFS.open((cachePath + bookBinFile).c_str(), FILE_READ))) {
     return false;
   }
 
@@ -319,7 +319,7 @@ BookMetadataCache::TocEntry BookMetadataCache::getTocEntry(const int index) {
   return readTocEntry(bookFile);
 }
 
-BookMetadataCache::SpineEntry BookMetadataCache::readSpineEntry(FsFile& file) const {
+BookMetadataCache::SpineEntry BookMetadataCache::readSpineEntry(fs::File& file) const {
   SpineEntry entry;
   if (!serialization::readString(file, entry.href) || !serialization::readPodChecked(file, entry.tocIndex)) {
     return {};
@@ -327,7 +327,7 @@ BookMetadataCache::SpineEntry BookMetadataCache::readSpineEntry(FsFile& file) co
   return entry;
 }
 
-BookMetadataCache::TocEntry BookMetadataCache::readTocEntry(FsFile& file) const {
+BookMetadataCache::TocEntry BookMetadataCache::readTocEntry(fs::File& file) const {
   TocEntry entry;
   if (!serialization::readString(file, entry.title) || !serialization::readString(file, entry.href) ||
       !serialization::readString(file, entry.anchor) || !serialization::readPodChecked(file, entry.level) ||

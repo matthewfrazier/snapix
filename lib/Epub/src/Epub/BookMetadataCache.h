@@ -1,6 +1,8 @@
 #pragma once
 
-#include <SDCardManager.h>
+#include <FS.h>
+#include <LittleFS.h>
+#include <SDCardManager.h>  // For FsFile (used by other parsers transitively including this).
 
 #include <string>
 #include <unordered_map>
@@ -48,18 +50,20 @@ class BookMetadataCache {
   bool loaded;
   bool buildMode;
 
-  FsFile bookFile;
+  // Cache lives on LittleFS (internal flash) per config.h — required for the
+  // embedded-books read path (no SD), and was always the intent of v2.0.60.
+  fs::File bookFile;
   // Temp file handles during build
-  FsFile spineFile;
-  FsFile tocFile;
+  fs::File spineFile;
+  fs::File tocFile;
 
   // Cached spine hrefs for O(1) lookup during TOC pass
   std::unordered_map<std::string, int> spineHrefIndex;
 
-  uint32_t writeSpineEntry(FsFile& file, const SpineEntry& entry) const;
-  uint32_t writeTocEntry(FsFile& file, const TocEntry& entry) const;
-  SpineEntry readSpineEntry(FsFile& file) const;
-  TocEntry readTocEntry(FsFile& file) const;
+  uint32_t writeSpineEntry(fs::File& file, const SpineEntry& entry) const;
+  uint32_t writeTocEntry(fs::File& file, const TocEntry& entry) const;
+  SpineEntry readSpineEntry(fs::File& file) const;
+  TocEntry readTocEntry(fs::File& file) const;
 
  public:
   BookMetadata coreMetadata;
