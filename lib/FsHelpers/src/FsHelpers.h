@@ -45,7 +45,13 @@ class FsHelpers {
   static inline bool isJbig2File(const char* path) { return hasExtension(path, ".jb2") || hasExtension(path, ".jbig2"); }
   static inline bool isJbig2File(const std::string& path) { return isJbig2File(path.c_str()); }
 
-  static inline bool isImageFile(const char* path) { return isJpegFile(path) || isPngFile(path) || isBmpFile(path) || isJbig2File(path); }
+  // CCITT Group 4 (T.6) TIFF: 1-bit fax encoding. See lib/G4ToBmpConverter/.
+  // Uses .g4 to distinguish from generic .tif (which could hold other codecs
+  // we don't decode). Bake pipeline always produces .g4 as the extension.
+  static inline bool isG4File(const char* path) { return hasExtension(path, ".g4"); }
+  static inline bool isG4File(const std::string& path) { return isG4File(path.c_str()); }
+
+  static inline bool isImageFile(const char* path) { return isJpegFile(path) || isPngFile(path) || isBmpFile(path) || isJbig2File(path) || isG4File(path); }
   static inline bool isImageFile(const std::string& path) { return isImageFile(path.c_str()); }
 
   // Book formats

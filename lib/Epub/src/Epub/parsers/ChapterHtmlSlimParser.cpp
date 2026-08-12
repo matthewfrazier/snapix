@@ -1457,6 +1457,40 @@ void ChapterHtmlSlimParser::makePages() {
 
 bool ChapterHtmlSlimParser::validateCachedBmp(const std::string& cachedBmpPath, uint16_t& width, uint16_t& height,
                                               std::string& failureReason) {
+  // LFS-path fast path: Bitmap holds an FsFile& (SdFat), which won't open
+  // an LFS file. Parse the BMP header directly via FsMan for LFS paths —
+  // width at offset 18 (int32 LE), height at offset 22 (int32 LE, may be
+  // negative for top-down). Sufficient to prove the generated file is a
+  // valid BMP with the expected dimensions; deeper structural validation
+  // is what Bitmap would do, but for our own generated BMPs (from the
+  // decoders in this codebase) the header check is enough.
+  if (snapix::fsx::FsManager::isLittleFsPath(cachedBmpPath.c_str())) {
+    auto f = FsMan.openForRead("EHP", cachedBmpPath);
+    if (!f) {
+      failureReason = "cached-open-failed";
+      return false;
+    }
+    uint8_t hdr[26];
+    int got = f->read(hdr, sizeof(hdr));
+    f->close();
+    if (got < 26 || hdr[0] != 'B' || hdr[1] != 'M') {
+      failureReason = "cached-bmp-parse-failed:not-bmp";
+      return false;
+    }
+    const int32_t w = int32_t(hdr[18]) | (int32_t(hdr[19]) << 8)
+                    | (int32_t(hdr[20]) << 16) | (int32_t(hdr[21]) << 24);
+    const int32_t h = int32_t(hdr[22]) | (int32_t(hdr[23]) << 8)
+                    | (int32_t(hdr[24]) << 16) | (int32_t(hdr[25]) << 24);
+    if (w <= 0 || w > 4096 || h == 0 || h < -4096 || h > 4096) {
+      failureReason = "cached-bmp-parse-failed:bad-dims";
+      return false;
+    }
+    width = static_cast<uint16_t>(w);
+    height = static_cast<uint16_t>(h < 0 ? -h : h);
+    failureReason.clear();
+    return true;
+  }
+
   snapix::spi::SharedBusLock busLock;
   if (!busLock) {
     failureReason = "shared-bus-lock-unavailable";
@@ -1606,10 +1640,9 @@ ChapterHtmlSlimParser::CachedImageResult ChapterHtmlSlimParser::cacheImage(const
     }
 
     // Check if already cached and validate the cached BMP before trusting it.
-    // validateCachedBmp still uses SdFat/FsFile via Bitmap; for LFS-routed
-    // paths we can't cheaply validate — treat as miss and re-extract.
-    if (FsMan.exists(result.cachedBmpPath.c_str()) &&
-        !snapix::fsx::FsManager::isLittleFsPath(result.cachedBmpPath.c_str())) {
+    // validateCachedBmp handles both SD-backed (via Bitmap+FsFile) and
+    // LFS-backed (direct BMP-header read via FsMan) paths.
+    if (FsMan.exists(result.cachedBmpPath.c_str())) {
       result.cacheHit = true;
       if (validateCachedBmp(result.cachedBmpPath, cachedWidth, cachedHeight, cacheFailure)) {
         consecutiveImageFailures_ = 0;
@@ -1654,7 +1687,16 @@ ChapterHtmlSlimParser::CachedImageResult ChapterHtmlSlimParser::cacheImage(const
     }
 
     // Extract image to temp file (include hash in name for uniqueness)
-    const std::string tempExt = FsHelpers::isPngFile(src) ? ".png" : ".jpg";
+    // Preserve the source extension on the temp file so
+    // ImageConverterFactory::getConverter picks the right decoder
+    // (JBIG2 for .jb2, PNG for .png, otherwise JPEG). Historically only
+    // PNG vs JPEG were distinguished — a `.jb2` fell through to `.jpg`
+    // and hit JPEGDEC err=4.
+    std::string tempExt = ".jpg";
+    if (FsHelpers::isPngFile(src)) tempExt = ".png";
+    else if (FsHelpers::isJbig2File(src)) tempExt = ".jb2";
+    else if (FsHelpers::isG4File(src)) tempExt = ".g4";
+    else if (FsHelpers::isBmpFile(src)) tempExt = ".bmp";
     tempPath = imageCachePath + "/.tmp_" + std::to_string(srcHash) + tempExt;
     auto tempFile = FsMan.openForWrite("EHP", tempPath);
     if (!tempFile) {

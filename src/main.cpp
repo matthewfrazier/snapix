@@ -6,6 +6,8 @@
 #include <InputManager.h>
 #include <Jbig2ToBmpConverter.h>
 #include <JpegToBmpConverter.h>  // v2.0.63: warmup() pre-allocates JPEGDEC+arena from setup()
+
+#include <functional>  // std::function — used by dev-harness rm-tree lambda recursion
 #include <LittleFS.h>  // Must be before SdFat includes to avoid FILE_READ/FILE_WRITE redefinition
 #include <SDCardManager.h>
 #ifdef XTENIA_DEV_HARNESS
@@ -757,6 +759,52 @@ bool earlyInit() {
         tx->printf("L: df_diag unsupported-fs path=%s\n", path);
         return false;
       });
+  xtenia::harness().setFileRemoveCallback(
+      [](const char* path, Stream* tx, void* /*user*/) -> bool {
+        // Recursive removal for directories, plain remove for files.
+        // Router follows FsMan conventions (lfs:/, /cache, else SD).
+        if (!path || !*path) { tx->printf("L: rm_diag empty-path\n"); return false; }
+        const bool lfs = snapix::fsx::isLittleFsPath(path);
+        const char* lp = (strncmp(path, "lfs:", 4) == 0) ? path + 4 : path;
+        if (lfs) {
+          if (!LittleFS.exists(lp)) { tx->printf("L: rm_diag not-found path=%s\n", lp); return false; }
+          fs::File probe = LittleFS.open(lp);
+          if (!probe) { tx->printf("L: rm_diag open-failed path=%s\n", lp); return false; }
+          const bool is_dir = probe.isDirectory();
+          probe.close();
+          if (is_dir) {
+            // Local recursive-remove — LittleFS.rmdir is non-recursive.
+            // Depth-first: for each entry recursively remove, then rmdir.
+            // Iterative-friendly via a std::function lambda.
+            std::function<bool(const char*)> rmTree = [&](const char* p) -> bool {
+              fs::File dir = LittleFS.open(p);
+              if (!dir || !dir.isDirectory()) { dir.close(); return LittleFS.remove(p); }
+              fs::File e = dir.openNextFile();
+              while (e) {
+                char child[256];
+                snprintf(child, sizeof(child), "%s/%s", p, e.name());
+                bool is_child_dir = e.isDirectory();
+                e.close();
+                if (!rmTree(child)) { dir.close(); return false; }
+                e = dir.openNextFile();
+              }
+              dir.close();
+              return LittleFS.rmdir(p);
+            };
+            bool ok = rmTree(lp);
+            tx->printf("L: rm path=%s type=dir ok=%d\n", lp, ok ? 1 : 0);
+            return ok;
+          }
+          bool ok = LittleFS.remove(lp);
+          tx->printf("L: rm path=%s type=file ok=%d\n", lp, ok ? 1 : 0);
+          return ok;
+        }
+        // SD: only file remove for now (recursive-SD not required yet).
+        if (!SdMan.exists(path)) { tx->printf("L: rm_diag not-found path=%s\n", path); return false; }
+        bool ok = SdMan.remove(path);
+        tx->printf("L: rm path=%s type=file ok=%d\n", path, ok ? 1 : 0);
+        return ok;
+      });
   xtenia::harness().setJbig2ProbeCallback(
       [](const char* path, Stream* tx, void* /*user*/) -> bool {
         // Decode a JBIG2 file end-to-end and report dimensions + timing.
@@ -890,23 +938,10 @@ bool earlyInit() {
   // architectural context.  Marked unused but not deleted.
   // JpegToBmpConverter::warmup();  // intentionally not called
 
-  // JBIG2 decode arena warmup: intentionally NOT called.
-  //
-  // A 96 KB bump-allocator arena wasn't enough at full 450x600 panel
-  // resolution — jbig2dec's ctx->buf realloc pattern orphans blocks in
-  // the bump allocator, and the arena needed ~150 KB to fit realistic
-  // fragmentation + the 64 KB template-0 context table + 34 KB page
-  // bitmap. At 96 KB we still hit "malloc(65536) failed" during decode.
-  // Fixing this needs either a real allocator inside the arena (buddy /
-  // freelist, ~500 LOC) or a jbig2enc template-3 patch (encoder-side
-  // rewrite, ~200 LOC) that drops the context table from 64 KB to 1 KB.
-  //
-  // Meanwhile, small-to-medium JBIG2 images (300x400 and under, ~15 KB
-  // page bitmap) decode fine without warmup — the survival library can
-  // ship at that resolution, which matches WTIND's typical figure size
-  // anyway. Full-panel jbig2 illustrations are a follow-up.
-  //
-  // Jbig2ToBmpConverter::warmup();  // deferred
+  // No JBIG2 warmup — the arena approach was removed (see the trace).
+  // The 64 KB stats-table alloc fails intermittently under reader heap
+  // pressure; pending fix is a jbig2enc-side template-3 patch (1 KB
+  // stats instead of 64 KB), tracked in .traces/trace-jbig2-firmware-*.
 
   return true;
 }

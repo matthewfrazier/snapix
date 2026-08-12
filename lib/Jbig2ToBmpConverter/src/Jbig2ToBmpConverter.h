@@ -23,23 +23,16 @@ class Jbig2ToBmpConverter {
   // Decode the entire JBIG2 stream in `in` and emit a 1-bit Windows BMP
   // (bfType='BM', 1 bpp, no compression, palette {black, white}) to
   // `bmpOut`. Returns true on success. `shouldAbort` (optional) is polled
-  // periodically inside the byte-feed loop.
+  // between chunks of the byte-feed loop.
+  //
+  // Peak RAM includes jbig2dec's 64 KB arithmetic-context stats table for
+  // GBTEMPLATE=0 encodings (jbig2enc's default) — plus a page-sized
+  // bitmap (rounded up to stride). Under mid-book reader heap pressure the
+  // 64 KB alloc may fail; caller should treat return=false as "convert
+  // failed, keep going" and show a placeholder. The durable fix is a
+  // jbig2enc-side template-3 patch; see the trace under
+  // .traces/trace-jbig2-firmware-20260810/ for the arena/pinning attempts
+  // that made things worse.
   static bool jbig2FileToBmpStream(snapix::fsx::IFsFile& in, Print& bmpOut,
                                    const std::function<bool()>& shouldAbort = nullptr);
-
-  // Preallocate the shared decode arena at boot when the heap is still
-  // unfragmented (~124 KB largest block available). Every decode reuses
-  // this block via a bump allocator, so the 64 KB arithmetic-context table
-  // + 34 KB page bitmap don't fight normal reader allocations for
-  // contiguous space. Call once from `earlyInit()` in main.cpp; safe to
-  // omit (decodes then fall back to system malloc, which will fail on
-  // full-panel pages under normal reader heap pressure).
-  //
-  // `size` is arena capacity in bytes. Default 96 KB fits the observed
-  // peak (34 KB page + 64 KB stats + small overhead) with a bit of slack.
-  static void warmup(size_t size = 96 * 1024);
-
-  // Free bytes currently unused in the shared arena. Diagnostic.
-  static size_t arenaFreeBytes();
-  static size_t arenaCapacity();
 };

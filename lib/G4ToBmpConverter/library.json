@@ -1,0 +1,15 @@
+{
+  "name": "G4ToBmpConverter",
+  "version": "0.1.0-tiff_g4",
+  "description": "CCITT Group 4 (TIFF T.6) 1-bit decoder wrapping bitbank2/TIFF_G4 (Apache-2.0).",
+  "platforms": "espressif32",
+  "frameworks": ["arduino"],
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src",
+    "flags": [
+      "-Wno-unused-function",
+      "-Wno-sign-compare"
+    ]
+  }
+}

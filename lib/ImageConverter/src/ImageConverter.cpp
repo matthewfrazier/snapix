@@ -6,6 +6,7 @@
 #include <SharedSpiLock.h>
 
 #define TAG "IMG_CONV"
+#include <G4ToBmpConverter.h>
 #include <Jbig2ToBmpConverter.h>
 #include <PngToBmpConverter.h>
 #include <SDCardManager.h>
@@ -86,10 +87,22 @@ class Jbig2ImageConverter : public ImageConverter {
   const char* formatName() const override { return "JBIG2"; }
 };
 
+class G4ImageConverter : public ImageConverter {
+ public:
+  bool convert(snapix::fsx::IFsFile& input, Print& output, const ImageConvertConfig& config) override {
+    // Same as JBIG2: baked at fixed resolution, ignore size hints, stream 1-bit.
+    (void)config;
+    return G4ToBmpConverter::g4FileToBmpStream(input, output, config.shouldAbort);
+  }
+
+  const char* formatName() const override { return "G4"; }
+};
+
 JpegImageConverter jpegConverter;
 PngImageConverter pngConverter;
 BmpImageConverter bmpConverter;
 Jbig2ImageConverter jbig2Converter;
+G4ImageConverter g4Converter;
 
 }  // namespace
 
@@ -105,6 +118,9 @@ ImageConverter* ImageConverterFactory::getConverter(const std::string& filePath)
   }
   if (FsHelpers::isJbig2File(filePath)) {
     return &jbig2Converter;
+  }
+  if (FsHelpers::isG4File(filePath)) {
+    return &g4Converter;
   }
   return nullptr;
 }
