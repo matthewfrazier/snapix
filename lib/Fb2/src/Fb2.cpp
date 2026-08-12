@@ -870,20 +870,21 @@ bool decodeOnePending(const std::string& pendingPath, bool isPng, const std::str
   // SD.  Source pending file (PNG / legacy JPEG) is still on SD because
   // pngle / SdFat work with FsFile.  Atomic write via .tmp + rename is
   // honoured on LittleFS.
-  FsFile srcFile;
-  if (!SdMan.openFileForRead("FB2", pendingPath, srcFile)) return false;
+  FsFile srcSd;
+  if (!SdMan.openFileForRead("FB2", pendingPath, srcSd)) return false;
+  auto srcFile = snapix::fsx::adoptSdFile(std::move(srcSd));
   const std::string tmpBmpPath = bmpPath + ".tmp";
   if (LittleFS.exists(tmpBmpPath.c_str())) LittleFS.remove(tmpBmpPath.c_str());
 
   File bmpFile = LittleFS.open(tmpBmpPath.c_str(), "w");
   if (!bmpFile) {
-    srcFile.close();
+    srcFile.reset();
     return false;
   }
   const bool ok =
-      isPng ? PngToBmpConverter::pngFileToBmpStreamQuick(srcFile, bmpFile, maxBoxWidth, maxBoxHeight, shouldAbort)
-            : JpegToBmpConverter::jpegFileToBmpStreamQuick(srcFile, bmpFile, maxBoxWidth, maxBoxHeight, shouldAbort);
-  srcFile.close();
+      isPng ? PngToBmpConverter::pngFileToBmpStreamQuick(*srcFile, bmpFile, maxBoxWidth, maxBoxHeight, shouldAbort)
+            : JpegToBmpConverter::jpegFileToBmpStreamQuick(*srcFile, bmpFile, maxBoxWidth, maxBoxHeight, shouldAbort);
+  srcFile.reset();
   bmpFile.close();
   if (!ok) {
     LittleFS.remove(tmpBmpPath.c_str());
@@ -1001,10 +1002,11 @@ bool Fb2::cacheImage(const std::string& binaryId, std::string& outBmpPath, uint1
     if (isPng) {
       // PNG: pending file was already streamed to disk by the outer
       // needPendingFile block.  Peek with pngle.
-      FsFile srcFile;
-      if (!SdMan.openFileForRead("FB2", pendingPath, srcFile)) return false;
-      const bool peekOk = PngToBmpConverter::peekDimensions(srcFile, srcW, srcH);
-      srcFile.close();
+      FsFile srcSd;
+      if (!SdMan.openFileForRead("FB2", pendingPath, srcSd)) return false;
+      auto srcFile = snapix::fsx::adoptSdFile(std::move(srcSd));
+      const bool peekOk = PngToBmpConverter::peekDimensions(*srcFile, srcW, srcH);
+      srcFile.reset();
       if (!peekOk) {
         LOG_ERR(TAG, "cacheImage: PNG header peek failed for id=%s", binaryId.c_str());
         SdMan.remove(pendingPath.c_str());
@@ -1470,17 +1472,18 @@ int Fb2::decodePendingImages(const std::function<bool()>& shouldAbort) const {
   const int nextStage = picked->isPng ? kFull : (picked->currentStage + 1);
 
   if (nextStage == kPreview) {
-    FsFile srcFile;
-    if (!SdMan.openFileForRead("FB2", picked->pendingPath, srcFile)) return 0;
+    FsFile srcSd;
+    if (!SdMan.openFileForRead("FB2", picked->pendingPath, srcSd)) return 0;
+    auto srcFile = snapix::fsx::adoptSdFile(std::move(srcSd));
     const std::string tmpPath = picked->previewPath + ".tmp";
     if (LittleFS.exists(tmpPath.c_str())) LittleFS.remove(tmpPath.c_str());
     File dstFile = LittleFS.open(tmpPath.c_str(), "w");
     if (!dstFile) {
-      srcFile.close();
+      srcFile.reset();
       return 0;
     }
-    const bool ok = JpegToBmpConverter::jpegFileToBmpStreamPreview(srcFile, dstFile, shouldAbort);
-    srcFile.close();
+    const bool ok = JpegToBmpConverter::jpegFileToBmpStreamPreview(*srcFile, dstFile, shouldAbort);
+    srcFile.reset();
     dstFile.close();
     if (!ok) {
       LittleFS.remove(tmpPath.c_str());

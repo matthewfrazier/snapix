@@ -1,6 +1,7 @@
 #include "Html5Normalizer.h"
 
 #include <Arduino.h>
+#include <FsBridge.h>
 #include <SDCardManager.h>
 
 #include <algorithm>
@@ -81,7 +82,7 @@ bool matchesCandidateAt(const char* data, size_t available, const char* pattern)
   return true;
 }
 
-bool mayContainVoidTagCandidate(FsFile& file, const std::function<bool()>& shouldAbort) {
+bool mayContainVoidTagCandidate(snapix::fsx::IFsFile& file, const std::function<bool()>& shouldAbort) {
   static constexpr const char* PATTERNS[] = {"<img",   "</img", "<br",    "</br",  "<hr",    "</hr",
                                              "<input", "</input", "<meta", "</meta", "<link", "</link",
                                              "<area",  "</area", "<base",  "</base", "<col",  "</col",
@@ -96,7 +97,7 @@ bool mayContainVoidTagCandidate(FsFile& file, const std::function<bool()>& shoul
     if (++chunkCounter >= YIELD_CHUNK_INTERVAL) {
       chunkCounter = 0;
       if (shouldAbort && shouldAbort()) {
-        file.seekSet(0);
+        file.seek(0);
         return false;
       }
       delay(1);
@@ -111,7 +112,7 @@ bool mayContainVoidTagCandidate(FsFile& file, const std::function<bool()>& shoul
       const size_t available = total - i;
       for (const char* pattern : PATTERNS) {
         if (matchesCandidateAt(buffer + i, available, pattern)) {
-          file.seekSet(0);
+          file.seek(0);
           return true;
         }
       }
@@ -123,7 +124,7 @@ bool mayContainVoidTagCandidate(FsFile& file, const std::function<bool()>& shoul
     }
   }
 
-  file.seekSet(0);
+  file.seek(0);
   return false;
 }
 
@@ -131,19 +132,17 @@ bool mayContainVoidTagCandidate(FsFile& file, const std::function<bool()>& shoul
 
 bool normalizeVoidElements(const std::string& inputPath, const std::string& outputPath,
                            const std::function<bool()>& shouldAbort) {
-  FsFile inFile, outFile;
+  auto inFile = FsMan.openForRead("H5N", inputPath);
+  if (!inFile) return false;
 
-  if (!SdMan.openFileForRead("H5N", inputPath, inFile)) {
+  if (!mayContainVoidTagCandidate(*inFile, shouldAbort)) {
+    inFile->close();
     return false;
   }
 
-  if (!mayContainVoidTagCandidate(inFile, shouldAbort)) {
-    inFile.close();
-    return false;
-  }
-
-  if (!SdMan.openFileForWrite("H5N", outputPath, outFile)) {
-    inFile.close();
+  auto outFile = FsMan.openForWrite("H5N", outputPath);
+  if (!outFile) {
+    inFile->close();
     return false;
   }
 
@@ -164,7 +163,7 @@ bool normalizeVoidElements(const std::string& inputPath, const std::string& outp
 
   auto flushWrite = [&]() -> bool {
     if (writePos > 0) {
-      if (outFile.write(writeBuffer, writePos) != writePos) {
+      if (outFile->write(writeBuffer, writePos) != writePos) {
         return false;
       }
       writePos = 0;
@@ -194,14 +193,14 @@ bool normalizeVoidElements(const std::string& inputPath, const std::string& outp
     return true;
   };
 
-  while (inFile.available()) {
+  while (inFile->available()) {
     if (++chunkCounter >= YIELD_CHUNK_INTERVAL) {
       chunkCounter = 0;
       if (shouldAbort && shouldAbort()) goto error;
       delay(1);
     }
 
-    int bytesRead = inFile.read(readBuffer, BUFFER_SIZE);
+    int bytesRead = inFile->read(readBuffer, BUFFER_SIZE);
     if (bytesRead <= 0) break;
 
     for (int i = 0; i < bytesRead; i++) {
@@ -376,18 +375,18 @@ bool normalizeVoidElements(const std::string& inputPath, const std::string& outp
 
   if (!flushWrite()) goto error;
 
-  inFile.close();
-  outFile.close();
+  inFile->close();
+  outFile->close();
   if (!modified) {
-    SdMan.remove(outputPath.c_str());
+    FsMan.remove(outputPath.c_str());
     return false;
   }
   return true;
 
 error:
-  inFile.close();
-  outFile.close();
-  SdMan.remove(outputPath.c_str());
+  inFile->close();
+  outFile->close();
+  FsMan.remove(outputPath.c_str());
   return false;
 }
 

@@ -69,7 +69,7 @@ void writeBmpHeader2bit(Print& bmpOut, const int width, const int height) {
 }
 
 struct PngContext {
-  FsFile* pngFile;
+  snapix::fsx::IFsFile* pngFile;
   Print* bmpOut;
   int srcWidth;
   int srcHeight;
@@ -291,7 +291,7 @@ void pngInitCallback(pngle_t* pngle, uint32_t w, uint32_t h) {
   ctx->headerWritten = true;
 }
 
-bool pngFileToBmpStreamInternal(FsFile& pngFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight, bool quickMode,
+bool pngFileToBmpStreamInternal(snapix::fsx::IFsFile& pngFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight, bool quickMode,
                                 const std::function<bool()>& shouldAbort = nullptr) {
   LOG_INF(TAG, "Converting PNG to BMP (target: %dx%d)%s", targetMaxWidth, targetMaxHeight, quickMode ? " [QUICK]" : "");
 
@@ -373,12 +373,12 @@ bool pngFileToBmpStreamInternal(FsFile& pngFile, Print& bmpOut, int targetMaxWid
 
 }  // namespace
 
-bool PngToBmpConverter::pngFileToBmpStreamWithSize(FsFile& pngFile, Print& bmpOut, int targetMaxWidth,
+bool PngToBmpConverter::pngFileToBmpStreamWithSize(snapix::fsx::IFsFile& pngFile, Print& bmpOut, int targetMaxWidth,
                                                    int targetMaxHeight, const std::function<bool()>& shouldAbort) {
   return pngFileToBmpStreamInternal(pngFile, bmpOut, targetMaxWidth, targetMaxHeight, false, shouldAbort);
 }
 
-bool PngToBmpConverter::pngFileToBmpStreamQuick(FsFile& pngFile, Print& bmpOut, int targetMaxWidth,
+bool PngToBmpConverter::pngFileToBmpStreamQuick(snapix::fsx::IFsFile& pngFile, Print& bmpOut, int targetMaxWidth,
                                                 int targetMaxHeight, const std::function<bool()>& shouldAbort) {
   return pngFileToBmpStreamInternal(pngFile, bmpOut, targetMaxWidth, targetMaxHeight, true, shouldAbort);
 }
@@ -386,7 +386,7 @@ bool PngToBmpConverter::pngFileToBmpStreamQuick(FsFile& pngFile, Print& bmpOut, 
 // PNG header is fixed-format: 8-byte signature, then IHDR chunk at offset 8
 // with width / height as big-endian uint32 at file offsets 16 and 20.
 // We bypass pngle entirely — no decompression, no callbacks, ~20 bytes read.
-bool PngToBmpConverter::peekDimensions(FsFile& pngFile, int& outWidth, int& outHeight) {
+bool PngToBmpConverter::peekDimensions(snapix::fsx::IFsFile& pngFile, int& outWidth, int& outHeight) {
   outWidth = 0;
   outHeight = 0;
   if (!pngFile) return false;

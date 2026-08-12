@@ -1,5 +1,6 @@
 #include "HomeState.h"
 
+#include <LittleFS.h>  // Must precede SdFat to avoid FILE_READ/FILE_WRITE redefinition.
 #include <Arduino.h>
 #include <Bitmap.h>
 #include <CoverHelpers.h>
@@ -151,16 +152,40 @@ StateTransition HomeState::update(Core& core) {
             return StateTransition::to(StateId::Settings);
 
           case Button::Up:
-            // Embedded-books shortcut: opens the first PROGMEM-baked EPUB
-            // (assets/embedded-books/, see scripts/embed-books.py). Lets
-            // the device read with no SD card present. Multi-book picker
-            // is future work — see docs/embedded-books-runtime.md.
-            if (kEmbeddedBookCount > 0) {
-              snprintf(core.buf.path, sizeof(core.buf.path), "embedded:0");
-              core.pendingDirectReaderTransition = true;
-              core.pendingReaderReturnState = StateId::Home;
-              LOG_INF(TAG, "Opening embedded book 0: %s", kEmbeddedBooks[0].title);
-              return StateTransition::to(StateId::Reader);
+            // Flash-books shortcut: prefer the first EPUB pushed to
+            // `lfs:/books/` via the dev-harness (`xtenia_harness.py put …`);
+            // fall back to a PROGMEM-baked EPUB from scripts/embed-books.py.
+            // Either way the device can read with no SD card present.
+            // Multi-book picker is future work — see
+            // docs/embedded-books-runtime.md.
+            {
+              fs::File dir = LittleFS.open("/books");
+              if (dir && dir.isDirectory()) {
+                fs::File f = dir.openNextFile();
+                while (f) {
+                  const char* n = f.name();
+                  const char* dot = n ? strrchr(n, '.') : nullptr;
+                  if (!f.isDirectory() && dot && strcasecmp(dot, ".epub") == 0) {
+                    snprintf(core.buf.path, sizeof(core.buf.path), "lfs:/books/%s", n);
+                    core.pendingDirectReaderTransition = true;
+                    core.pendingReaderReturnState = StateId::Home;
+                    LOG_INF(TAG, "Opening flash book: %s", core.buf.path);
+                    f.close();
+                    dir.close();
+                    return StateTransition::to(StateId::Reader);
+                  }
+                  f.close();
+                  f = dir.openNextFile();
+                }
+                dir.close();
+              }
+              if (kEmbeddedBookCount > 0) {
+                snprintf(core.buf.path, sizeof(core.buf.path), "embedded:0");
+                core.pendingDirectReaderTransition = true;
+                core.pendingReaderReturnState = StateId::Home;
+                LOG_INF(TAG, "Opening embedded book 0: %s", kEmbeddedBooks[0].title);
+                return StateTransition::to(StateId::Reader);
+              }
             }
             break;
           case Button::Down:

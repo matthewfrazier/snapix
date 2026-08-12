@@ -6,6 +6,7 @@
 #include <SharedSpiLock.h>
 
 #define TAG "IMG_CONV"
+#include <Jbig2ToBmpConverter.h>
 #include <PngToBmpConverter.h>
 #include <SDCardManager.h>
 
@@ -13,7 +14,7 @@ namespace {
 
 class JpegImageConverter : public ImageConverter {
  public:
-  bool convert(FsFile& input, Print& output, const ImageConvertConfig& config) override {
+  bool convert(snapix::fsx::IFsFile& input, Print& output, const ImageConvertConfig& config) override {
     // Quick mode: simple threshold instead of dithering
     if (config.quickMode) {
       return JpegToBmpConverter::jpegFileToBmpStreamQuick(input, output, config.maxWidth, config.maxHeight,
@@ -34,7 +35,7 @@ class JpegImageConverter : public ImageConverter {
 
 class PngImageConverter : public ImageConverter {
  public:
-  bool convert(FsFile& input, Print& output, const ImageConvertConfig& config) override {
+  bool convert(snapix::fsx::IFsFile& input, Print& output, const ImageConvertConfig& config) override {
     // Quick mode: simple threshold instead of dithering
     if (config.quickMode) {
       return PngToBmpConverter::pngFileToBmpStreamQuick(input, output, config.maxWidth, config.maxHeight,
@@ -52,7 +53,7 @@ class PngImageConverter : public ImageConverter {
 
 class BmpImageConverter : public ImageConverter {
  public:
-  bool convert(FsFile& input, Print& output, const ImageConvertConfig& config) override {
+  bool convert(snapix::fsx::IFsFile& input, Print& output, const ImageConvertConfig& config) override {
     (void)config;
     uint8_t buffer[512];
     while (input.available()) {
@@ -71,9 +72,24 @@ class BmpImageConverter : public ImageConverter {
   const char* formatName() const override { return "BMP"; }
 };
 
+class Jbig2ImageConverter : public ImageConverter {
+ public:
+  bool convert(snapix::fsx::IFsFile& input, Print& output, const ImageConvertConfig& config) override {
+    // JBIG2 output is already 1-bit; downsize/quick-mode flags are ignored —
+    // the encoder decided the resolution at bake time. maxWidth/maxHeight
+    // are treated as hints only; the decoder streams whatever size the file
+    // has and the reader downstream lays it out to fit.
+    (void)config;
+    return Jbig2ToBmpConverter::jbig2FileToBmpStream(input, output, config.shouldAbort);
+  }
+
+  const char* formatName() const override { return "JBIG2"; }
+};
+
 JpegImageConverter jpegConverter;
 PngImageConverter pngConverter;
 BmpImageConverter bmpConverter;
+Jbig2ImageConverter jbig2Converter;
 
 }  // namespace
 
@@ -86,6 +102,9 @@ ImageConverter* ImageConverterFactory::getConverter(const std::string& filePath)
   }
   if (FsHelpers::isBmpFile(filePath)) {
     return &bmpConverter;
+  }
+  if (FsHelpers::isJbig2File(filePath)) {
+    return &jbig2Converter;
   }
   return nullptr;
 }
@@ -104,29 +123,28 @@ bool ImageConverterFactory::convertToBmp(const std::string& inputPath, const std
     return false;
   }
 
-  FsFile inputFile;
-  if (!SdMan.openFileForRead(config.logTag, inputPath, inputFile)) {
+  auto inputFile = FsMan.openForRead(config.logTag, inputPath);
+  if (!inputFile) {
     LOG_ERR(config.logTag, "Failed to open input file: %s", inputPath.c_str());
     return false;
   }
 
-  FsFile outputFile;
-  if (!SdMan.openFileForWrite(config.logTag, outputPath, outputFile)) {
-    inputFile.close();
+  auto outputFile = FsMan.openForWrite(config.logTag, outputPath);
+  if (!outputFile) {
     LOG_ERR(config.logTag, "Failed to create output file: %s", outputPath.c_str());
     return false;
   }
 
-  const bool success = converter->convert(inputFile, outputFile, config);
+  const bool success = converter->convert(*inputFile, outputFile->asPrint(), config);
 
-  inputFile.close();
-  outputFile.close();
+  inputFile->close();
+  outputFile->close();
 
   if (success) {
     LOG_INF(config.logTag, "Converted %s to BMP: %s", converter->formatName(), outputPath.c_str());
   } else {
     LOG_ERR(config.logTag, "Failed to convert %s to BMP", converter->formatName());
-    SdMan.remove(outputPath.c_str());
+    FsMan.remove(outputPath.c_str());
   }
 
   return success;

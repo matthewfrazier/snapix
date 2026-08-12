@@ -1,0 +1,18 @@
+{
+  "name": "Jbig2ToBmpConverter",
+  "version": "0.1.0-jbig2dec-0.20",
+  "description": "JBIG2 -> in-memory bitmap decoder. Wraps a stripped Artifex jbig2dec 0.20 (AGPL-3.0). Personal use only pending licensing review.",
+  "authors": [{"name": "snapix", "maintainer": true}],
+  "platforms": "espressif32",
+  "frameworks": ["arduino"],
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src",
+    "flags": [
+      "-Wno-unused-function",
+      "-Wno-sign-compare",
+      "-Wno-implicit-fallthrough",
+      "-Wno-incompatible-pointer-types"
+    ]
+  }
+}

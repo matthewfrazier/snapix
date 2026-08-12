@@ -283,11 +283,19 @@ bool ZipFile::open() {
   // memory ctor and is already "open". Nothing to do.
   if (reader && reader->isOpen()) return true;
 
-  // SD-backed (filePath set): construct an SD reader on demand and open it.
-  // We do this lazily so that the SdMan call only happens when actually
-  // reading — same lifecycle the original `FsFile file` had.
+  // Path-backed: pick a backend by prefix. `lfs:` → internal LittleFS
+  // partition (used by the dev-harness `put lfs:/…` workflow). Bare path
+  // → SD via SdMan (original behavior). Reader construction is lazy so we
+  // only touch storage when actually reading — same lifecycle the original
+  // `FsFile file` had.
   if (filePath.empty()) {
     return false;  // No backing source.
+  }
+  if (filePath.compare(0, 4, "lfs:") == 0) {
+    auto lfr = std::make_unique<LittleFsRandomAccessReader>(filePath.substr(4));
+    if (!lfr->open()) return false;
+    reader = std::move(lfr);
+    return true;
   }
   auto sdr = std::make_unique<SdRandomAccessReader>(filePath, std::string("ZIP"));
   if (!sdr->open()) return false;

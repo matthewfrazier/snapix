@@ -1,10 +1,11 @@
 {
   "name": "ImageConverter",
   "version": "1.0.0",
-  "description": "Unified image conversion factory for JPEG/PNG/BMP to BMP",
+  "description": "Unified image conversion factory for JPEG/PNG/BMP/JBIG2 to BMP",
   "dependencies": {
     "JpegToBmpConverter": "*",
     "PngToBmpConverter": "*",
+    "Jbig2ToBmpConverter": "*",
     "FsHelpers": "*",
     "SDCardManager": "*"
   },

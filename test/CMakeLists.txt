@@ -63,6 +63,7 @@ include_directories(
   ${PROJECT_ROOT}/lib/ZipFile/src
   ${PROJECT_ROOT}/lib/InflateReader/src
   ${PROJECT_ROOT}/lib/uzlib/src
+  ${PROJECT_ROOT}/lib/SDCardManager/include  # FsRoutingRules.h — shared prefix classifier
 )
 
 # Common test helpers

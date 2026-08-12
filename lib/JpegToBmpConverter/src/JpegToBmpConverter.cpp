@@ -69,7 +69,7 @@ namespace {
 // of hundreds.
 // ---------------------------------------------------------------------------
 struct JpegPumpCtx {
-  FsFile* file;
+  snapix::fsx::IFsFile* file;
   static constexpr size_t kBufferSize = 4096;
   uint8_t* buffer;
   size_t bufferPos;
@@ -861,7 +861,7 @@ bool decodeImplCallbacks(JPEG_READ_CALLBACK pfnRead, JPEG_SEEK_CALLBACK pfnSeek,
 // FsFile-backed adapter: sets up a JpegPumpCtx around the file and forwards
 // to decodeImplCallbacks.  Keeps the existing file-based public entry points
 // working unchanged.
-bool decodeImpl(FsFile& jpegFile, Print& bmpOut, int maxW, int maxH,
+bool decodeImpl(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int maxW, int maxH,
                 const std::function<bool()>& shouldAbort) {
   if (!jpegFile) return false;
 
@@ -961,7 +961,7 @@ unsigned char JpegToBmpConverter::jpegReadCallback(unsigned char* /*pBuf*/,
   return 0;
 }
 
-bool JpegToBmpConverter::jpegFileToBmpStreamInternal(FsFile& jpegFile, Print& bmpOut, int targetWidth,
+bool JpegToBmpConverter::jpegFileToBmpStreamInternal(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetWidth,
                                                      int targetHeight, bool /*oneBit*/, bool /*quickMode*/,
                                                      const std::function<bool()>& shouldAbort) {
   // The "oneBit" / "quickMode" flags are silently ignored — every output is
@@ -977,26 +977,26 @@ constexpr int kDefaultTargetH = 750;
 constexpr int kPreviewTargetSize = 64;
 }  // namespace
 
-bool JpegToBmpConverter::jpegFileToBmpStream(FsFile& jpegFile, Print& bmpOut) {
+bool JpegToBmpConverter::jpegFileToBmpStream(snapix::fsx::IFsFile& jpegFile, Print& bmpOut) {
   return decodeImpl(jpegFile, bmpOut, kDefaultTargetW, kDefaultTargetH, nullptr);
 }
 
-bool JpegToBmpConverter::jpegFileToBmpStreamWithSize(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
+bool JpegToBmpConverter::jpegFileToBmpStreamWithSize(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                                      int targetMaxHeight,
                                                      const std::function<bool()>& shouldAbort) {
   return decodeImpl(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, shouldAbort);
 }
 
-bool JpegToBmpConverter::jpegFileTo1BitBmpStream(FsFile& jpegFile, Print& bmpOut) {
+bool JpegToBmpConverter::jpegFileTo1BitBmpStream(snapix::fsx::IFsFile& jpegFile, Print& bmpOut) {
   return decodeImpl(jpegFile, bmpOut, kDefaultTargetW, kDefaultTargetH, nullptr);
 }
 
-bool JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(FsFile& jpegFile, Print& bmpOut,
+bool JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(snapix::fsx::IFsFile& jpegFile, Print& bmpOut,
                                                          int targetMaxWidth, int targetMaxHeight) {
   return decodeImpl(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, nullptr);
 }
 
-bool JpegToBmpConverter::jpegFileToBmpStreamQuick(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
+bool JpegToBmpConverter::jpegFileToBmpStreamQuick(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                                   int targetMaxHeight,
                                                   const std::function<bool()>& shouldAbort) {
   return decodeImpl(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, shouldAbort);
@@ -1022,7 +1022,7 @@ bool JpegToBmpConverter::jpegStreamToBmp(JPEG_READ_CALLBACK pfnRead, JPEG_SEEK_C
 // FB2 image-cache logic in `Fb2::cacheImage` calls scaledFit() on top of
 // these to compute its own target box.
 // ---------------------------------------------------------------------------
-bool JpegToBmpConverter::peekDimensions(FsFile& jpegFile, int& outWidth, int& outHeight) {
+bool JpegToBmpConverter::peekDimensions(snapix::fsx::IFsFile& jpegFile, int& outWidth, int& outHeight) {
   outWidth = 0;
   outHeight = 0;
   if (!jpegFile) return false;
@@ -1067,7 +1067,7 @@ bool JpegToBmpConverter::peekDimensions(FsFile& jpegFile, int& outWidth, int& ou
 // pipeline as the full decode but with a tiny target box.  Output is ~64 ×
 // proportional × 1bpp ≈ 0.5 KB and takes <1 s.
 // ---------------------------------------------------------------------------
-bool JpegToBmpConverter::jpegFileToBmpStreamPreview(FsFile& jpegFile, Print& bmpOut,
+bool JpegToBmpConverter::jpegFileToBmpStreamPreview(snapix::fsx::IFsFile& jpegFile, Print& bmpOut,
                                                     const std::function<bool()>& shouldAbort) {
   return decodeImpl(jpegFile, bmpOut, kPreviewTargetSize, kPreviewTargetSize, shouldAbort);
 }
@@ -1077,7 +1077,7 @@ bool JpegToBmpConverter::jpegFileToBmpStreamPreview(FsFile& jpegFile, Print& bmp
 // numerator/denominator and runs the standard decodeImpl pipeline.  This is
 // the workhorse for the FB2 BG worker's 5-stage preview chain.
 // ---------------------------------------------------------------------------
-bool JpegToBmpConverter::jpegFileToBmpStreamFraction(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
+bool JpegToBmpConverter::jpegFileToBmpStreamFraction(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                                      int targetMaxHeight, int numerator, int denominator,
                                                      const std::function<bool()>& shouldAbort) {
   if (denominator <= 0) denominator = 1;
@@ -1087,19 +1087,19 @@ bool JpegToBmpConverter::jpegFileToBmpStreamFraction(FsFile& jpegFile, Print& bm
   return decodeImpl(jpegFile, bmpOut, scaledW, scaledH, shouldAbort);
 }
 
-bool JpegToBmpConverter::jpegFileToBmpStreamLow(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
+bool JpegToBmpConverter::jpegFileToBmpStreamLow(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                                 int targetMaxHeight,
                                                 const std::function<bool()>& shouldAbort) {
   return jpegFileToBmpStreamFraction(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, 1, 4, shouldAbort);
 }
 
-bool JpegToBmpConverter::jpegFileToBmpStreamMid(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
+bool JpegToBmpConverter::jpegFileToBmpStreamMid(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                                 int targetMaxHeight,
                                                 const std::function<bool()>& shouldAbort) {
   return jpegFileToBmpStreamFraction(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, 1, 2, shouldAbort);
 }
 
-bool JpegToBmpConverter::jpegFileToBmpStreamHigh(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
+bool JpegToBmpConverter::jpegFileToBmpStreamHigh(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth,
                                                  int targetMaxHeight,
                                                  const std::function<bool()>& shouldAbort) {
   return jpegFileToBmpStreamFraction(jpegFile, bmpOut, targetMaxWidth, targetMaxHeight, 3, 4, shouldAbort);

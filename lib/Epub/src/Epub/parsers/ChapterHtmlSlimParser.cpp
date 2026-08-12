@@ -1025,9 +1025,7 @@ void ChapterHtmlSlimParser::cleanupParser() {
     XML_ParserFree(xmlParser_);
     xmlParser_ = nullptr;
   }
-  if (file_) {
-    file_.close();
-  }
+  file_.reset();
   currentPage.reset();
   currentTextBlock.reset();
   pendingPageImage_.reset();
@@ -1071,12 +1069,13 @@ bool ChapterHtmlSlimParser::initParser() {
 
   {
     snapix::spi::SharedBusLock busLock;
-    if (!SdMan.openFileForRead("EHP", filepath, file_)) {
+    file_ = FsMan.openForRead("EHP", filepath);
+    if (!file_) {
       XML_ParserFree(xmlParser_);
       xmlParser_ = nullptr;
       return false;
     }
-    totalSize_ = file_.size();
+    totalSize_ = file_->size();
   }
   bytesRead_ = 0;
   lastProgress_ = -1;
@@ -1111,7 +1110,7 @@ bool ChapterHtmlSlimParser::parseLoop() {
         }
         stopRequested_ = true;
         suspended_ = true;
-        file_.close();
+        file_.reset();
         return true;
       }
       vTaskDelay(1);  // Yield to prevent watchdog reset
@@ -1129,7 +1128,7 @@ bool ChapterHtmlSlimParser::parseLoop() {
     int readResult;
     {
       snapix::spi::SharedBusLock busLock;
-      readResult = file_.read(static_cast<uint8_t*>(buf), kReadChunkSize);
+      readResult = file_->read(static_cast<uint8_t*>(buf), kReadChunkSize);
     }
 
     if (readResult <= 0) {
@@ -1155,7 +1154,7 @@ bool ChapterHtmlSlimParser::parseLoop() {
       }
     }
 
-    done = file_.available() == 0;
+    done = (!file_ || file_->available() == 0);
 
     const auto status = XML_ParseBuffer(xmlParser_, static_cast<int>(len), done);
     if (status == XML_STATUS_ERROR) {
@@ -1169,7 +1168,7 @@ bool ChapterHtmlSlimParser::parseLoop() {
     // Parser state is preserved for resume. Close file to free handle.
     if (status == XML_STATUS_SUSPENDED) {
       suspended_ = true;
-      file_.close();
+      file_.reset();
       return true;
     }
 
@@ -1202,7 +1201,7 @@ bool ChapterHtmlSlimParser::parseLoop() {
       // Batch limit hit while flushing final content — stay suspended
       suspended_ = true;
       xmlDone_ = true;
-      file_.close();
+      file_.reset();
       return true;
     }
     if (currentPage) {
@@ -1260,12 +1259,13 @@ bool ChapterHtmlSlimParser::resumeParsing() {
   // Reopen file at saved position (closed on suspend to free file handle)
   {
     snapix::spi::SharedBusLock busLock;
-    if (!SdMan.openFileForRead("EHP", filepath, file_)) {
+    file_ = FsMan.openForRead("EHP", filepath);
+    if (!file_) {
       LOG_ERR(TAG, "Failed to reopen file for resume");
       cleanupParser();
       return false;
     }
-    file_.seek(bytesRead_);
+    file_->seek(bytesRead_);
   }
 
   // Reset per-extend state
@@ -1279,7 +1279,7 @@ bool ChapterHtmlSlimParser::resumeParsing() {
 
   if (!placePendingImage()) {
     suspended_ = true;
-    file_.close();
+    file_.reset();
     return true;
   }
 
@@ -1291,7 +1291,7 @@ bool ChapterHtmlSlimParser::resumeParsing() {
     if (stopRequested_) {
       // Remaining words filled another batch — stay suspended
       suspended_ = true;
-      file_.close();
+      file_.reset();
       return true;
     }
   }
@@ -1322,20 +1322,20 @@ bool ChapterHtmlSlimParser::resumeParsing() {
   // Close file to free handle (same as the suspend path inside parseLoop).
   if (status == XML_STATUS_SUSPENDED) {
     suspended_ = true;
-    file_.close();
+    file_.reset();
     return true;
   }
 
   // If the file was already fully read before suspension (small file consumed in one
   // parseLoop iteration), the parser has now finished processing all buffered data.
   // Skip parseLoop() — calling XML_GetBuffer on a finalized parser returns NULL.
-  if (file_.available() == 0) {
+  if ((!file_ || file_->available() == 0)) {
     if (currentTextBlock && !stopRequested_ && !aborted_) {
       makePages();
       if (stopRequested_) {
         suspended_ = true;
         xmlDone_ = true;
-        file_.close();
+        file_.reset();
         return true;
       }
       if (currentPage) {
@@ -1606,7 +1606,10 @@ ChapterHtmlSlimParser::CachedImageResult ChapterHtmlSlimParser::cacheImage(const
     }
 
     // Check if already cached and validate the cached BMP before trusting it.
-    if (SdMan.exists(result.cachedBmpPath.c_str())) {
+    // validateCachedBmp still uses SdFat/FsFile via Bitmap; for LFS-routed
+    // paths we can't cheaply validate — treat as miss and re-extract.
+    if (FsMan.exists(result.cachedBmpPath.c_str()) &&
+        !snapix::fsx::FsManager::isLittleFsPath(result.cachedBmpPath.c_str())) {
       result.cacheHit = true;
       if (validateCachedBmp(result.cachedBmpPath, cachedWidth, cachedHeight, cacheFailure)) {
         consecutiveImageFailures_ = 0;
@@ -1625,28 +1628,26 @@ ChapterHtmlSlimParser::CachedImageResult ChapterHtmlSlimParser::cacheImage(const
 
       LOG_INF(TAG, "[CONTENT][IMAGE] cache invalid src=%s resolved=%s cached=%s reason=%s action=rebuild", src.c_str(),
               result.resolvedPath.c_str(), result.cachedBmpPath.c_str(), cacheFailure.c_str());
-      SdMan.remove(result.cachedBmpPath.c_str());
-      SdMan.remove(failedMarker.c_str());
+      FsMan.remove(result.cachedBmpPath.c_str());
+      FsMan.remove(failedMarker.c_str());
     }
 
     // Failed markers are only trusted for extraction/format failures. Conversion
     // can still succeed later in quick mode, so allow supported images to retry.
-    if (SdMan.exists(failedMarker.c_str())) {
+    if (FsMan.exists(failedMarker.c_str())) {
       if (!ImageConverterFactory::isSupported(src)) {
         consecutiveImageFailures_++;
         setTerminal("failed-marker-unsupported-format", ImageFailureClass::UnsupportedFormat);
         return result;
       }
-      SdMan.remove(failedMarker.c_str());
+      FsMan.remove(failedMarker.c_str());
     }
 
     // Check if format is supported
     if (!ImageConverterFactory::isSupported(src)) {
       LOG_DBG(TAG, "Unsupported image format: %s", src.c_str());
-      FsFile marker;
-      if (SdMan.openFileForWrite("EHP", failedMarker, marker)) {
-        marker.close();
-      }
+      auto marker = FsMan.openForWrite("EHP", failedMarker);
+      if (marker) marker->close();
       consecutiveImageFailures_++;
       setTerminal("unsupported-format", ImageFailureClass::UnsupportedFormat);
       return result;
@@ -1655,37 +1656,33 @@ ChapterHtmlSlimParser::CachedImageResult ChapterHtmlSlimParser::cacheImage(const
     // Extract image to temp file (include hash in name for uniqueness)
     const std::string tempExt = FsHelpers::isPngFile(src) ? ".png" : ".jpg";
     tempPath = imageCachePath + "/.tmp_" + std::to_string(srcHash) + tempExt;
-    FsFile tempFile;
-    if (!SdMan.openFileForWrite("EHP", tempPath, tempFile)) {
+    auto tempFile = FsMan.openForWrite("EHP", tempPath);
+    if (!tempFile) {
       LOG_ERR(TAG, "Failed to create temp file for image");
       setRetryable("temp-open-failed", ImageFailureClass::TempOpenFailed);
       return result;
     }
 
-    const ReadItemStatus readStatus = readItemFn(result.resolvedPath, tempFile, 1024, shouldAbortImage);
+    const ReadItemStatus readStatus = readItemFn(result.resolvedPath, tempFile->asPrint(), 1024, shouldAbortImage);
     if (readStatus != ReadItemStatus::Success) {
       LOG_INF(TAG, "[CONTENT][IMAGE] extract result src=%s resolved=%s result=%s", src.c_str(),
               result.resolvedPath.c_str(), readItemStatusToString(readStatus));
-      tempFile.close();
-      SdMan.remove(tempPath.c_str());
+      tempFile->close();
+      FsMan.remove(tempPath.c_str());
       if (readStatus == ReadItemStatus::Aborted) {
         setRetryable("extract-aborted", ImageFailureClass::ExtractAborted);
         return result;
       }
       if (readStatus == ReadItemStatus::NotFound) {
-        FsFile marker;
-        if (SdMan.openFileForWrite("EHP", failedMarker, marker)) {
-          marker.close();
-        }
+        auto marker = FsMan.openForWrite("EHP", failedMarker);
+        if (marker) marker->close();
         consecutiveImageFailures_++;
         setTerminal("extract-not-found", ImageFailureClass::ExtractFailed);
         return result;
       }
       if (readStatus == ReadItemStatus::ArchiveError) {
-        FsFile marker;
-        if (SdMan.openFileForWrite("EHP", failedMarker, marker)) {
-          marker.close();
-        }
+        auto marker = FsMan.openForWrite("EHP", failedMarker);
+        if (marker) marker->close();
         consecutiveImageFailures_++;
         setTerminal("extract-archive-error", ImageFailureClass::ExtractFailed);
         return result;
@@ -1694,7 +1691,7 @@ ChapterHtmlSlimParser::CachedImageResult ChapterHtmlSlimParser::cacheImage(const
                    ImageFailureClass::ExtractFailed);
       return result;
     }
-    tempFile.close();
+    tempFile->close();
   }  // preLock released — SPI bus free for convertToBmp
 
   // ── Phase 2: conversion (convertToBmp acquires its own lock) ───────
@@ -1713,7 +1710,7 @@ ChapterHtmlSlimParser::CachedImageResult ChapterHtmlSlimParser::cacheImage(const
   bool success = tryConvert(maxImageWidth, maxImageHeight, quickImageDecode_);
   if (!success && !shouldAbortImage() && !quickImageDecode_) {
     LOG_INF(TAG, "[CONTENT][IMAGE] retry quick src=%s", result.resolvedPath.c_str());
-    { snapix::spi::SharedBusLock lk; SdMan.remove(result.cachedBmpPath.c_str()); }
+    { snapix::spi::SharedBusLock lk; FsMan.remove(result.cachedBmpPath.c_str()); }
     success = tryConvert(maxImageWidth, maxImageHeight, true);
   }
   if (!success && !shouldAbortImage()) {
@@ -1722,7 +1719,7 @@ ChapterHtmlSlimParser::CachedImageResult ChapterHtmlSlimParser::cacheImage(const
     if (fallbackWidth != maxImageWidth || fallbackHeight != maxImageHeight) {
       LOG_INF(TAG, "[CONTENT][IMAGE] retry reduced src=%s size=%dx%d", result.resolvedPath.c_str(), fallbackWidth,
               fallbackHeight);
-      { snapix::spi::SharedBusLock lk; SdMan.remove(result.cachedBmpPath.c_str()); }
+      { snapix::spi::SharedBusLock lk; FsMan.remove(result.cachedBmpPath.c_str()); }
       success = tryConvert(fallbackWidth, fallbackHeight, true);
     }
   }
@@ -1730,7 +1727,7 @@ ChapterHtmlSlimParser::CachedImageResult ChapterHtmlSlimParser::cacheImage(const
   // ── Phase 3: post-conversion cleanup (holds SPI lock) ─────────────
   {
     snapix::spi::SharedBusLock postLock;
-    SdMan.remove(tempPath.c_str());
+    FsMan.remove(tempPath.c_str());
 
     if (!success) {
       const ImageInterruptReason interrupt = classifyImageInterrupt();
@@ -1740,7 +1737,7 @@ ChapterHtmlSlimParser::CachedImageResult ChapterHtmlSlimParser::cacheImage(const
           (interrupt != ImageInterruptReason::None) ? interrupt : lastSeenInterrupt;
       LOG_ERR(TAG, "[CONTENT][IMAGE] convert failed: %s interrupt=%s (last=%s)", result.resolvedPath.c_str(),
               interruptToReason(interrupt, "none"), interruptToReason(effectiveInterrupt, "none"));
-      SdMan.remove(result.cachedBmpPath.c_str());
+      FsMan.remove(result.cachedBmpPath.c_str());
       if (effectiveInterrupt != ImageInterruptReason::None) {
         // Session-blacklist images that timed out or hit OOM during conversion —
         // they're guaranteed to fail again on background cold-extend retries.
@@ -1765,13 +1762,13 @@ ChapterHtmlSlimParser::CachedImageResult ChapterHtmlSlimParser::cacheImage(const
     if (!validateCachedBmp(result.cachedBmpPath, cachedWidth, cachedHeight, generatedFailure)) {
       LOG_ERR(TAG, "[CONTENT][IMAGE] generated invalid bmp src=%s resolved=%s cached=%s reason=%s", src.c_str(),
               result.resolvedPath.c_str(), result.cachedBmpPath.c_str(), generatedFailure.c_str());
-      SdMan.remove(result.cachedBmpPath.c_str());
+      FsMan.remove(result.cachedBmpPath.c_str());
       consecutiveImageFailures_++;
       setTerminal("generated-bmp-invalid", ImageFailureClass::GeneratedBmpInvalid);
       return result;
     }
 
-    SdMan.remove(failedMarker.c_str());
+    FsMan.remove(failedMarker.c_str());
   }  // postLock released
 
   consecutiveImageFailures_ = 0;

@@ -2,6 +2,7 @@
 
 #include <LittleFS.h>  // Must be before SdFat to avoid FILE_READ/FILE_WRITE redefinition.
 #include <CoverHelpers.h>
+#include <FsBridge.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <ImageConverter.h>
@@ -20,20 +21,6 @@
 extern GfxRenderer renderer;
 
 namespace {
-// Recursive mkdir for LittleFS — the Arduino LittleFS wrapper only creates
-// the leaf, so we walk the path and ensure every parent exists. Idempotent;
-// returns true if the directory exists by the time we return.
-bool ensureLfsDir(const std::string& path) {
-  if (path.empty() || path == "/") return true;
-  if (LittleFS.exists(path.c_str())) return true;
-  // Make sure the parent exists first.
-  const auto slash = path.find_last_of('/');
-  if (slash != std::string::npos && slash > 0) {
-    if (!ensureLfsDir(path.substr(0, slash))) return false;
-  }
-  return LittleFS.mkdir(path.c_str());
-}
-
 // Recursive remove for LittleFS (Arduino LittleFS::rmdir is non-recursive).
 bool removeLfsTree(const std::string& path) {
   if (!LittleFS.exists(path.c_str())) return true;
@@ -514,10 +501,10 @@ void Epub::setupCacheDir() const {
   // off SD so the page-cache path doesn't fight the EPD over the SPI bus.
   // The embedded-books read path (no SD) also depends on it: with SdMan
   // unavailable, only LittleFS can host the parsed spine/TOC/CSS scratch.
-  ensureLfsDir(cachePath);
-  ensureLfsDir(cachePath + "/sections");
-  ensureLfsDir(cachePath + "/chapters");
-  ensureLfsDir(cachePath + "/images");
+  FsMan.mkdirs(cachePath);
+  FsMan.mkdirs(cachePath + "/sections");
+  FsMan.mkdirs(cachePath + "/chapters");
+  FsMan.mkdirs(cachePath + "/images");
 }
 
 const std::string& Epub::getCachePath() const { return cachePath; }

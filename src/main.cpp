@@ -1,8 +1,10 @@
 #include <Arduino.h>
 #include <EInkDisplay.h>
 #include <Epub.h>
+#include <FsBridge.h>
 #include <GfxRenderer.h>
 #include <InputManager.h>
+#include <Jbig2ToBmpConverter.h>
 #include <JpegToBmpConverter.h>  // v2.0.63: warmup() pre-allocates JPEGDEC+arena from setup()
 #include <LittleFS.h>  // Must be before SdFat includes to avoid FILE_READ/FILE_WRITE redefinition
 #include <SDCardManager.h>
@@ -635,6 +637,10 @@ bool earlyInit() {
   // Only start serial if USB connected
   pinMode(UART0_RXD, INPUT);
   if (isUsbConnected()) {
+    // Grow CDC RX ring so LittleFS sector erases (~30-50 ms) during a
+    // harness `write` don't drop bytes from the host's chunked stream.
+    // `Serial` is macro'd to a Print wrapper; the real HWCDC is `logSerial`.
+    logSerial.setRxBufferSize(8192);
     Serial.begin(115200);
     delay(SERIAL_INIT_DELAY_MS);  // Allow USB CDC to initialize
     unsigned long start = millis();
@@ -651,36 +657,46 @@ bool earlyInit() {
     xtenia::harness().emitFrame(d->getFrameBuffer(), EInkDisplay::BUFFER_SIZE,
                                 EInkDisplay::DISPLAY_WIDTH, EInkDisplay::DISPLAY_HEIGHT, 0);
   }, &einkDisplay);
-  // Write-file callback: lets the host push files onto SD over USB-CDC
-  // without needing WiFi. Used to upload custom fonts / themes for SD-streaming.
+  // File I/O callbacks over USB-CDC. Bare path → SD (existing behavior);
+  // `lfs:<path>` → internal flash. Lets the host push/pull files even with
+  // no SD present (survival-library scenario).
   xtenia::harness().setFileReadCallback(
       [](const char* path, Stream* tx, void* /*user*/) -> bool {
-        FsFile f = SdMan.open(path, O_RDONLY);
-        if (!f) {
-          tx->printf("L: read_diag open-failed path=%s\n", path);
-          return false;
-        }
-        uint32_t fsize = (uint32_t)f.size();
+        auto f = FsMan.openForRead("HARN", path);
+        if (!f) { tx->printf("L: read_diag open-failed path=%s\n", path); return false; }
+        const uint32_t fsize = f->size();
         tx->printf("R_FILE: path=%s size=%lu\n", path, (unsigned long)fsize);
         constexpr size_t kChunk = 256;
         uint8_t buf[kChunk];
         uint32_t sent = 0;
         while (sent < fsize) {
-          int n = f.read(buf, kChunk);
-          if (n <= 0) {
-            f.close();
-            tx->print("\n");
-            return false;
-          }
+          int n = f->read(buf, kChunk);
+          if (n <= 0) { tx->print("\n"); return false; }
           tx->write(buf, n);
           sent += n;
         }
-        f.close();
         tx->print("\n");
         return true;
       });
   xtenia::harness().setFileListCallback(
       [](const char* path, Stream* tx, void* /*user*/) -> bool {
+        if (strncmp(path, "lfs:", 4) == 0) {
+          const char* lp = path + 4;
+          fs::File dir = LittleFS.open(lp);
+          if (!dir || !dir.isDirectory()) {
+            tx->printf("L: ls_diag lfs-not-a-dir path=%s\n", lp);
+            return false;
+          }
+          fs::File entry = dir.openNextFile();
+          while (entry) {
+            uint32_t sz = entry.isDirectory() ? 0 : (uint32_t)entry.size();
+            tx->printf("L: ls_entry name=%s size=%lu type=%s\n",
+                       entry.name(), (unsigned long)sz,
+                       entry.isDirectory() ? "dir" : "file");
+            entry = dir.openNextFile();
+          }
+          return true;
+        }
         FsFile dir = SdMan.open(path);
         if (!dir || !dir.isDirectory()) {
           tx->printf("L: ls_diag not-a-dir path=%s\n", path);
@@ -701,32 +717,11 @@ bool earlyInit() {
       });
   xtenia::harness().setFileWriteCallback(
       [](const char* path, uint32_t fsize, Stream* tx, void* /*user*/) -> bool {
-        // Ensure parent directory exists.
-        const char* lastSlash = strrchr(path, '/');
-        if (lastSlash && lastSlash != path) {
-          char dir[160];
-          size_t dlen = (size_t)(lastSlash - path);
-          if (dlen >= sizeof(dir)) {
-            tx->printf("L: write_diag path-too-long\n");
-            return false;
-          }
-          memcpy(dir, path, dlen);
-          dir[dlen] = '\0';
-          SdMan.ensureDirectoryExists(dir);
-        }
-        FsFile f = SdMan.open(path, O_WRONLY | O_CREAT | O_TRUNC);
-        if (!f) {
-          tx->printf("L: write_diag open-failed path=%s\n", path);
-          return false;
-        }
-        // 256 B chunks fit comfortably on the FreeRTOS task stack and match
-        // the ESP32-C3 HWCDC RX buffer size. Avoids the 1 KB DRAM static
-        // that the verbose build used.
+        tx->setTimeout(5000);
+        auto f = FsMan.openForWrite("HARN", path);
+        if (!f) { tx->printf("L: write_diag open-failed path=%s\n", path); return false; }
         constexpr size_t kChunk = 256;
         uint8_t buf[kChunk];
-        // Stream::setTimeout governs readBytes; default is 1000 ms.
-        // Bump to 5000 ms so a single chunk has enough budget on slow USB.
-        tx->setTimeout(5000);
         uint32_t got = 0;
         while (got < fsize) {
           size_t need = (fsize - got > kChunk) ? kChunk : (size_t)(fsize - got);
@@ -735,20 +730,60 @@ bool earlyInit() {
             tx->printf("L: write_diag short-read got=%u/%u total=%lu/%lu\n",
                        (unsigned)n, (unsigned)need,
                        (unsigned long)(got + n), (unsigned long)fsize);
-            f.close();
             return false;
           }
-          size_t w = f.write(buf, n);
+          size_t w = f->write(buf, n);
           if (w != n) {
-            tx->printf("L: write_diag short-write w=%u/%u\n",
-                       (unsigned)w, (unsigned)n);
-            f.close();
+            tx->printf("L: write_diag short-write w=%u/%u\n", (unsigned)w, (unsigned)n);
             return false;
           }
           got += n;
         }
-        f.close();
         return true;
+      });
+  xtenia::harness().setFileStatCallback(
+      [](const char* path, Stream* tx, void* /*user*/) -> bool {
+        // "lfs" / "lfs:" / bare "/cache*" → internal flash. Anything else
+        // routed to SD isn't reported here yet (SdMan has no cheap
+        // free-bytes accessor without walking the FAT).
+        if (strncmp(path, "lfs", 3) == 0 || snapix::fsx::isLittleFsPath(path)) {
+          const uint64_t total = LittleFS.totalBytes();
+          const uint64_t used = LittleFS.usedBytes();
+          const uint64_t free = total > used ? total - used : 0;
+          tx->printf("L: df fs=lfs total=%lu used=%lu free=%lu\n",
+                     (unsigned long)total, (unsigned long)used, (unsigned long)free);
+          return true;
+        }
+        tx->printf("L: df_diag unsupported-fs path=%s\n", path);
+        return false;
+      });
+  xtenia::harness().setJbig2ProbeCallback(
+      [](const char* path, Stream* tx, void* /*user*/) -> bool {
+        // Decode a JBIG2 file end-to-end and report dimensions + timing.
+        // "Verifiable reward test" for the decoder — no epub / reader
+        // scaffolding needed. Discards the BMP output to a byte-count sink.
+        struct CountSink : public Print {
+          size_t total = 0;
+          size_t write(uint8_t) override { total++; return 1; }
+          size_t write(const uint8_t* b, size_t n) override { (void)b; total += n; return n; }
+        } sink;
+        auto f = FsMan.openForRead("HARN", path);
+        if (!f) { tx->printf("L: jbig2_diag open-failed path=%s\n", path); return false; }
+        const uint32_t src_bytes = f->size();
+        const uint32_t heap_before = ESP.getFreeHeap();
+        const uint32_t largest_before = ESP.getMaxAllocHeap();
+        const uint32_t t0 = millis();
+        const bool ok = Jbig2ToBmpConverter::jbig2FileToBmpStream(*f, sink);
+        const uint32_t t1 = millis();
+        const uint32_t heap_after = ESP.getFreeHeap();
+        const uint32_t largest_after = ESP.getMaxAllocHeap();
+        tx->printf("L: jbig2 src_bytes=%lu bmp_bytes=%lu ms=%lu "
+                   "heap_before=%lu heap_after=%lu heap_delta=%ld largest_before=%lu largest_after=%lu ok=%d\n",
+                   (unsigned long)src_bytes, (unsigned long)sink.total, (unsigned long)(t1 - t0),
+                   (unsigned long)heap_before, (unsigned long)heap_after,
+                   (long)heap_before - (long)heap_after,
+                   (unsigned long)largest_before, (unsigned long)largest_after, ok ? 1 : 0);
+        return ok;
       });
 #endif
 
@@ -854,6 +889,24 @@ bool earlyInit() {
   // call site) — useful if we ever need to pre-warm in a different
   // architectural context.  Marked unused but not deleted.
   // JpegToBmpConverter::warmup();  // intentionally not called
+
+  // JBIG2 decode arena warmup: intentionally NOT called.
+  //
+  // A 96 KB bump-allocator arena wasn't enough at full 450x600 panel
+  // resolution — jbig2dec's ctx->buf realloc pattern orphans blocks in
+  // the bump allocator, and the arena needed ~150 KB to fit realistic
+  // fragmentation + the 64 KB template-0 context table + 34 KB page
+  // bitmap. At 96 KB we still hit "malloc(65536) failed" during decode.
+  // Fixing this needs either a real allocator inside the arena (buddy /
+  // freelist, ~500 LOC) or a jbig2enc template-3 patch (encoder-side
+  // rewrite, ~200 LOC) that drops the context table from 64 KB to 1 KB.
+  //
+  // Meanwhile, small-to-medium JBIG2 images (300x400 and under, ~15 KB
+  // page bitmap) decode fine without warmup — the survival library can
+  // ship at that resolution, which matches WTIND's typical figure size
+  // anyway. Full-panel jbig2 illustrations are a follow-up.
+  //
+  // Jbig2ToBmpConverter::warmup();  // deferred
 
   return true;
 }

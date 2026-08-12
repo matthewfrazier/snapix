@@ -1,7 +1,7 @@
 #include "CssParser.h"
 
+#include <FsBridge.h>
 #include <Logging.h>
-#include <SDCardManager.h>
 
 #define TAG "CSS"
 
@@ -41,16 +41,16 @@ CssParser::CssParser() {}
 CssParser::~CssParser() {}
 
 bool CssParser::parseFile(const char* filepath) {
-  FsFile file;
-  if (!SdMan.openFileForRead("CSS", filepath, file)) {
+  auto file = FsMan.openForRead("CSS", filepath);
+  if (!file) {
     LOG_ERR(TAG, "Failed to open %s", filepath);
     return false;
   }
 
-  const size_t fileSize = file.size();
+  const size_t fileSize = file->size();
   if (fileSize > MAX_CSS_FILE_SIZE) {
     LOG_ERR(TAG, "File too large (%zu bytes): %s", fileSize, filepath);
-    file.close();
+    file->close();
     return false;
   }
 
@@ -64,19 +64,19 @@ bool CssParser::parseFile(const char* filepath) {
   int braceCount = 0;
 
   int pushback = -1;
-  while (file.available() || pushback != -1) {
+  while (file->available() || pushback != -1) {
     char c;
     if (pushback != -1) {
       c = static_cast<char>(pushback);
       pushback = -1;
     } else {
-      c = static_cast<char>(file.read());
+      c = static_cast<char>(file->read());
     }
 
     // Handle comment start '/*'
     if (!inComment && c == '/') {
       int next = -1;
-      if (file.available()) next = file.read();
+      if (file->available()) next = file->read();
       if (next == '*') {
         inComment = true;
         continue;
@@ -87,7 +87,7 @@ bool CssParser::parseFile(const char* filepath) {
     if (inComment) {
       if (c == '*') {
         int next = -1;
-        if (file.available()) next = file.read();
+        if (file->available()) next = file->read();
         if (next == '/') {
           inComment = false;
         } else if (next != -1) {
@@ -185,7 +185,7 @@ bool CssParser::parseFile(const char* filepath) {
   if (styleMap_.size() >= MAX_CSS_RULES) {
     LOG_DBG(TAG, "Rule limit reached (%zu max)", MAX_CSS_RULES);
   }
-  file.close();
+  file->close();
   LOG_INF(TAG, "Loaded %d style rules from %s", static_cast<int>(styleMap_.size()), filepath);
   return true;
 }

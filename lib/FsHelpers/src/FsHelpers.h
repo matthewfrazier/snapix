@@ -41,7 +41,11 @@ class FsHelpers {
   static inline bool isBmpFile(const char* path) { return hasExtension(path, ".bmp"); }
   static inline bool isBmpFile(const std::string& path) { return isBmpFile(path.c_str()); }
 
-  static inline bool isImageFile(const char* path) { return isJpegFile(path) || isPngFile(path) || isBmpFile(path); }
+  // JBIG2: arithmetic-coded 1-bit line art. See lib/Jbig2ToBmpConverter/.
+  static inline bool isJbig2File(const char* path) { return hasExtension(path, ".jb2") || hasExtension(path, ".jbig2"); }
+  static inline bool isJbig2File(const std::string& path) { return isJbig2File(path.c_str()); }
+
+  static inline bool isImageFile(const char* path) { return isJpegFile(path) || isPngFile(path) || isBmpFile(path) || isJbig2File(path); }
   static inline bool isImageFile(const std::string& path) { return isImageFile(path.c_str()); }
 
   // Book formats

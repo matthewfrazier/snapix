@@ -1,44 +1,44 @@
 #pragma once
 
+#include <FsBridge.h>
 #include <JPEGDEC.h>
 
 #include <cstdint>
 #include <functional>
 
-class FsFile;
 class Print;
 class ZipFile;
 
 class JpegToBmpConverter {
   static unsigned char jpegReadCallback(unsigned char* pBuf, unsigned char buf_size,
                                         unsigned char* pBytes_actually_read, void* pCallback_data);
-  static bool jpegFileToBmpStreamInternal(class FsFile& jpegFile, Print& bmpOut, int targetWidth, int targetHeight,
+  static bool jpegFileToBmpStreamInternal(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetWidth, int targetHeight,
                                           bool oneBit, bool quickMode = false,
                                           const std::function<bool()>& shouldAbort = nullptr);
 
  public:
-  static bool jpegFileToBmpStream(FsFile& jpegFile, Print& bmpOut);
+  static bool jpegFileToBmpStream(snapix::fsx::IFsFile& jpegFile, Print& bmpOut);
   // Convert with custom target size (for thumbnails)
-  static bool jpegFileToBmpStreamWithSize(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight,
+  static bool jpegFileToBmpStreamWithSize(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight,
                                           const std::function<bool()>& shouldAbort = nullptr);
   // Convert to 1-bit BMP (black and white only, no grays)
-  static bool jpegFileTo1BitBmpStream(FsFile& jpegFile, Print& bmpOut);
+  static bool jpegFileTo1BitBmpStream(snapix::fsx::IFsFile& jpegFile, Print& bmpOut);
   // Convert to 1-bit BMP with custom target size (for thumbnails)
-  static bool jpegFileTo1BitBmpStreamWithSize(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight);
+  static bool jpegFileTo1BitBmpStreamWithSize(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight);
   // Quick preview mode: simple threshold instead of dithering (faster but lower quality)
-  static bool jpegFileToBmpStreamQuick(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight,
+  static bool jpegFileToBmpStreamQuick(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight,
                                        const std::function<bool()>& shouldAbort = nullptr);
   // Header-only peek: returns true on success, fills width/height from JPEG SOF marker.
   // ~10× cheaper than a full decode — used by FB2 fast-mode image registration so the
   // page layout has correct dimensions before the BG worker decodes pixels.
-  static bool peekDimensions(FsFile& jpegFile, int& outWidth, int& outHeight);
+  static bool peekDimensions(snapix::fsx::IFsFile& jpegFile, int& outWidth, int& outHeight);
 
   // Tiny preview decode: picojpeg's reduce=1 mode skips AC dequant + IDCT + chroma
   // upsampling, producing a 1-pixel-per-MCU image that's 5-10× faster than a full
   // decode but at 1/8 linear resolution (8× pixelated when displayed at full size).
   // Used by the BG worker to flash a blurry preview within ~1 s before swapping in
   // the full-quality decode.  Output BMP dimensions are MCUS-per-row × MCUS-per-col.
-  static bool jpegFileToBmpStreamPreview(FsFile& jpegFile, Print& bmpOut,
+  static bool jpegFileToBmpStreamPreview(snapix::fsx::IFsFile& jpegFile, Print& bmpOut,
                                          const std::function<bool()>& shouldAbort = nullptr);
 
   // Progressive-stage decoder: produces a BMP at the requested fraction of
@@ -52,18 +52,18 @@ class JpegToBmpConverter {
   //   1/4 → "low"  stage (~113w of a 452w final target, ~2 s)
   //   1/2 → "mid"  stage (~226w, ~3 s)        — same as jpegFileToBmpStreamMid
   //   3/4 → "high" stage (~339w, ~5 s)
-  static bool jpegFileToBmpStreamFraction(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight,
+  static bool jpegFileToBmpStreamFraction(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight,
                                           int numerator, int denominator,
                                           const std::function<bool()>& shouldAbort = nullptr);
 
   // Convenience wrappers used by the FB2 BG worker — each just calls
   // jpegFileToBmpStreamFraction with the matching numerator/denominator so
   // the call sites in decodePendingImages read like an ordered ladder.
-  static bool jpegFileToBmpStreamLow(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight,
+  static bool jpegFileToBmpStreamLow(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight,
                                      const std::function<bool()>& shouldAbort = nullptr);
-  static bool jpegFileToBmpStreamMid(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight,
+  static bool jpegFileToBmpStreamMid(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight,
                                      const std::function<bool()>& shouldAbort = nullptr);
-  static bool jpegFileToBmpStreamHigh(FsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight,
+  static bool jpegFileToBmpStreamHigh(snapix::fsx::IFsFile& jpegFile, Print& bmpOut, int targetMaxWidth, int targetMaxHeight,
                                       const std::function<bool()>& shouldAbort = nullptr);
 
   // Generic stream-source decoder.  Takes JPEGDEC's own callback ABI

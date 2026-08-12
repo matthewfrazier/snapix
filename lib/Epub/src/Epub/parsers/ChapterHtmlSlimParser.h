@@ -2,7 +2,7 @@
 
 #include <ParsedText.h>
 #include <RenderConfig.h>
-#include <SdFat.h>  // v2.0.60: FsFile file_ — was previously coming in transitively via TextBlock.h before page-cache moved off SD
+#include <FsBridge.h>  // v2.0.60: page-cache moved off SD to LittleFS; v2.0.67: routed via FsMan (see FsBridge.h prefix rules)
 #include <blocks/ImageBlock.h>
 #include <blocks/TextBlock.h>
 #include <expat.h>
@@ -208,7 +208,7 @@ class ChapterHtmlSlimParser {
   static void XMLCALL defaultHandler(void* userData, const XML_Char* s, int len);
 
   // Suspend/resume state
-  FsFile file_;
+  snapix::fsx::FsHandle file_;
   size_t totalSize_ = 0;
   size_t bytesRead_ = 0;
   int lastProgress_ = -1;

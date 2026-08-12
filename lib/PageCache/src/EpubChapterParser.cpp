@@ -7,6 +7,7 @@
 #include <Hyphenation.h>
 #include <Logging.h>
 #include <Page.h>
+#include <FsBridge.h>
 #include <SDCardManager.h>
 #include <core/CrashDebug.h>
 #include <esp_heap_caps.h>
@@ -30,24 +31,20 @@ inline std::string epubPreparedNormalizedPath(const std::string& epubCachePath, 
 inline std::string epubPreparedWorkPath(const std::string& basePath) { return basePath + ".work"; }
 
 bool isReadableNonEmptyFile(const std::string& path) {
-  FsFile file;
-  if (!SdMan.openFileForRead("EPUB", path, file)) {
-    return false;
-  }
-  const bool ok = file.size() > 0;
-  file.close();
+  auto file = FsMan.openForRead("EPUB", path);
+  if (!file) return false;
+  const bool ok = file->size() > 0;
+  file->close();
   return ok;
 }
 
 bool looksLikePreparedHtmlFile(const std::string& path) {
-  FsFile file;
-  if (!SdMan.openFileForRead("EPUB", path, file)) {
-    return false;
-  }
+  auto file = FsMan.openForRead("EPUB", path);
+  if (!file) return false;
 
   uint8_t prefix[128] = {};
-  const int bytesRead = file.read(prefix, sizeof(prefix));
-  file.close();
+  const int bytesRead = file->read(prefix, sizeof(prefix));
+  file->close();
   if (bytesRead <= 0) {
     return false;
   }
@@ -79,22 +76,22 @@ bool looksLikePreparedHtmlFile(const std::string& path) {
 }
 
 bool evictPreparedHtmlFile(const std::string& path, const char* label, const char* reason) {
-  if (path.empty() || !SdMan.exists(path.c_str())) {
+  if (path.empty() || !FsMan.exists(path.c_str())) {
     return true;
   }
 
   const char* why = reason ? reason : "unknown";
-  if (SdMan.remove(path.c_str())) {
+  if (FsMan.remove(path.c_str())) {
     LOG_INF(TAG, "[CONTENT][EPUB] dropped stale %s cache reason=%s path=%s", label, why, path.c_str());
     return true;
   }
 
   const std::string quarantinePath = path + ".stale";
-  if (SdMan.exists(quarantinePath.c_str())) {
-    SdMan.remove(quarantinePath.c_str());
+  if (FsMan.exists(quarantinePath.c_str())) {
+    FsMan.remove(quarantinePath.c_str());
   }
 
-  if (SdMan.rename(path.c_str(), quarantinePath.c_str())) {
+  if (FsMan.rename(path.c_str(), quarantinePath.c_str())) {
     LOG_INF(TAG, "[CONTENT][EPUB] quarantined stale %s cache reason=%s path=%s quarantine=%s", label, why,
             path.c_str(), quarantinePath.c_str());
     return true;
@@ -189,7 +186,7 @@ bool EpubChapterParser::prepareChapterHtml(const AbortCallback& shouldAbort) {
     parseHtmlPath_ = normalizedPath_;
     LOG_INF(TAG, "[CONTENT][EPUB] prepare normalized cache hit spine=%d", spineIndex_);
     return true;
-  } else if (SdMan.exists(normalizedPath_.c_str())) {
+  } else if (FsMan.exists(normalizedPath_.c_str())) {
     LOG_INF(TAG, "[CONTENT][EPUB] prepare drop invalid normalized cache spine=%d path=%s", spineIndex_,
             normalizedPath_.c_str());
     if (!evictPreparedHtmlFile(normalizedPath_, "normalized", "prepare-invalid-normalized")) {
@@ -200,7 +197,7 @@ bool EpubChapterParser::prepareChapterHtml(const AbortCallback& shouldAbort) {
     }
   }
 
-  if (SdMan.exists(sourceHtmlPath_.c_str()) && !looksLikePreparedHtmlFile(sourceHtmlPath_)) {
+  if (FsMan.exists(sourceHtmlPath_.c_str()) && !looksLikePreparedHtmlFile(sourceHtmlPath_)) {
     LOG_INF(TAG, "[CONTENT][EPUB] prepare drop invalid source cache spine=%d path=%s", spineIndex_,
             sourceHtmlPath_.c_str());
     if (!evictPreparedHtmlFile(sourceHtmlPath_, "source", "prepare-invalid-source")) {
@@ -221,24 +218,24 @@ bool EpubChapterParser::prepareChapterHtml(const AbortCallback& shouldAbort) {
         delay(50);
       }
 
-      if (SdMan.exists(sourceHtmlPath_.c_str())) {
-        SdMan.remove(sourceHtmlPath_.c_str());
+      if (FsMan.exists(sourceHtmlPath_.c_str())) {
+        FsMan.remove(sourceHtmlPath_.c_str());
       }
 
-      FsFile sourceHtml;
-      if (!SdMan.openFileForWrite("EPUB", sourceHtmlPath_, sourceHtml)) {
+      auto sourceHtml = FsMan.openForWrite("EPUB", sourceHtmlPath_);
+      if (!sourceHtml) {
         continue;
       }
 
       // Reuse frame buffer (48KB) as ZIP decompression dict (32KB) — safe because
       // the background task owns the renderer and display isn't active during parsing
       snapix::crashdebug::mark(snapix::crashdebug::CrashPhase::EpubTocExtract, static_cast<int16_t>(spineIndex_));
-      success = epub_->readItemContentsToStream(localPath, sourceHtml, 1024, renderer_.getFrameBuffer(),
-                                                shouldAbortPrepare);
-      sourceHtml.close();
+      success = epub_->readItemContentsToStream(localPath, sourceHtml->asPrint(), 1024,
+                                                renderer_.getFrameBuffer(), shouldAbortPrepare);
+      sourceHtml->close();
 
-      if (!success && SdMan.exists(sourceHtmlPath_.c_str())) {
-        SdMan.remove(sourceHtmlPath_.c_str());
+      if (!success && FsMan.exists(sourceHtmlPath_.c_str())) {
+        FsMan.remove(sourceHtmlPath_.c_str());
       }
     }
 

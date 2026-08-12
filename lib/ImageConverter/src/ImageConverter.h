@@ -1,9 +1,10 @@
 #pragma once
 
+#include <FsBridge.h>
+
 #include <functional>
 #include <string>
 
-class FsFile;
 class Print;
 
 struct ImageConvertConfig {
@@ -18,7 +19,9 @@ struct ImageConvertConfig {
 class ImageConverter {
  public:
   virtual ~ImageConverter() = default;
-  virtual bool convert(FsFile& input, Print& output, const ImageConvertConfig& config) = 0;
+  // Input is filesystem-agnostic (SD or LittleFS) so image conversion
+  // works for both SD-hosted books and the LittleFS survival library.
+  virtual bool convert(snapix::fsx::IFsFile& input, Print& output, const ImageConvertConfig& config) = 0;
   virtual const char* formatName() const = 0;
 };
 
