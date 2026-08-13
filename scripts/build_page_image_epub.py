@@ -4,32 +4,17 @@
 Every image becomes one page in the chapter HTML — `<div class="p"><img
 src="images/pgNNN.jb2"/></div>`. The reader's pagination lays them out
 one per page. Works with any image extension the on-device
-ImageConverterFactory understands (jpg / png / jb2 as of 2026-08).
+ImageConverterFactory understands (jpg / png / jb2 / g4 as of 2026-08).
 
 Usage:
   build_page_image_epub.py --images DIR --out FILE.epub [--title T] [--author A]
-
-The output is a valid EPUB 2.0.1 container:
-  mimetype (STORED, not deflated, first entry — EPUB spec requires this)
-  META-INF/container.xml
-  OEBPS/content.opf   — manifest + spine
-  OEBPS/toc.ncx       — NCX table of contents (v2 compat)
-  OEBPS/chapter.xhtml — single chapter listing every image
-  OEBPS/images/*      — the images verbatim
 """
 from __future__ import annotations
 
 import argparse
-import zipfile
 from pathlib import Path
 
-MIMETYPE = "application/epub+zip"
-
-CONTAINER_XML = """<?xml version="1.0" encoding="UTF-8"?>
-<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
-</container>
-"""
+from epub_common import build_content_opf, build_toc_ncx, write_epub
 
 CHAPTER_HEAD = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
@@ -53,67 +38,29 @@ def build(images_dir: Path, out: Path, title: str, author: str, book_id: str):
     if not imgs:
         raise SystemExit(f"no supported images in {images_dir}")
 
-    # Manifest entries + spine has one item: chapter.xhtml.
-    manifest_lines = [
+    manifest_items = [
         '<item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>',
         '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
     ]
     chapter_body_lines = []
+    image_files: dict[str, bytes] = {}
     for i, img in enumerate(imgs):
         media = MEDIA_TYPES[img.suffix.lower()]
-        item_id = f"img{i:04d}"
-        manifest_lines.append(
-            f'<item id="{item_id}" href="images/{img.name}" media-type="{media}"/>')
+        manifest_items.append(
+            f'<item id="img{i:04d}" href="images/{img.name}" media-type="{media}"/>')
         chapter_body_lines.append(f'<div class="p"><img src="images/{img.name}"/></div>')
+        image_files[img.name] = img.read_bytes()
     chapter_xhtml = CHAPTER_HEAD + "\n".join(chapter_body_lines) + "\n" + CHAPTER_TAIL
 
-    content_opf = f"""<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="BookId">
-  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="BookId">{book_id}</dc:identifier>
-    <dc:title>{title}</dc:title>
-    <dc:creator>{author}</dc:creator>
-    <dc:language>en</dc:language>
-  </metadata>
-  <manifest>
-    {chr(10).join('    ' + m for m in manifest_lines).lstrip()}
-  </manifest>
-  <spine toc="ncx"><itemref idref="chapter"/></spine>
-</package>
-"""
+    spine_items = ['<itemref idref="chapter"/>']
+    navpoints = ['<navPoint id="np1" playOrder="1">'
+                 '<navLabel><text>Pages</text></navLabel>'
+                 '<content src="chapter.xhtml"/></navPoint>']
 
-    toc_ncx = f"""<?xml version="1.0" encoding="UTF-8"?>
-<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
-  <head><meta name="dtb:uid" content="{book_id}"/></head>
-  <docTitle><text>{title}</text></docTitle>
-  <navMap>
-    <navPoint id="np1" playOrder="1">
-      <navLabel><text>Pages</text></navLabel>
-      <content src="chapter.xhtml"/>
-    </navPoint>
-  </navMap>
-</ncx>
-"""
-
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(out, "w") as z:
-        # mimetype MUST be first, STORED (no deflate), with no extra field.
-        zi = zipfile.ZipInfo("mimetype")
-        zi.compress_type = zipfile.ZIP_STORED
-        z.writestr(zi, MIMETYPE.encode("ascii"))
-        z.writestr("META-INF/container.xml", CONTAINER_XML,
-                   compress_type=zipfile.ZIP_DEFLATED)
-        z.writestr("OEBPS/content.opf", content_opf,
-                   compress_type=zipfile.ZIP_DEFLATED)
-        z.writestr("OEBPS/toc.ncx", toc_ncx,
-                   compress_type=zipfile.ZIP_DEFLATED)
-        z.writestr("OEBPS/chapter.xhtml", chapter_xhtml,
-                   compress_type=zipfile.ZIP_DEFLATED)
-        for img in imgs:
-            # Images: JBIG2 is already compressed; skip deflate. JPEGs too.
-            # Only PBM / BMP benefits, and we won't ship those.
-            z.write(img, f"OEBPS/images/{img.name}",
-                    compress_type=zipfile.ZIP_STORED)
+    content_opf = build_content_opf(book_id, title, author, manifest_items, spine_items)
+    toc_ncx = build_toc_ncx(book_id, title, navpoints)
+    write_epub(out, content_opf, toc_ncx,
+               {"chapter.xhtml": chapter_xhtml}, image_files)
     print(f"wrote {out}  ({out.stat().st_size} bytes, {len(imgs)} images)")
 
 

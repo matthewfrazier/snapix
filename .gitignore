@@ -9,6 +9,7 @@ CLAUDE.md
 .claude/
 node_modules/
 scripts/node_modules/
+__pycache__/
 tmp/*
 data/*
 crosspoint-reader/*
@@ -24,4 +25,4 @@ tools/reader-test/build/
 
 # xtenia harness artifacts (workspace-level; defensive)
 /.videos/
-/measurements/
+measurements/
