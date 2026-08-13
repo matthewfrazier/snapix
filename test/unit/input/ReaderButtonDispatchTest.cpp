@@ -97,6 +97,25 @@ int main() {
     runner.expectTrue(queuedForMs >= 1, "queue age uses original enqueue time");
   }
 
+  {
+    ReaderNavigationController controller;
+
+    runner.expectFalse(controller.consumeRelease(4), "release without observed press is rejected");
+
+    controller.notePress(4);
+    runner.expectTrue(controller.consumeRelease(4), "release after observed press is accepted");
+    runner.expectFalse(controller.consumeRelease(4), "press is consumed by its release");
+
+    controller.notePress(2);
+    controller.notePress(3);
+    runner.expectTrue(controller.consumeRelease(3), "per-button tracking: button 3");
+    runner.expectTrue(controller.consumeRelease(2), "per-button tracking: button 2");
+
+    controller.notePress(5);
+    controller.resetSession();
+    runner.expectFalse(controller.consumeRelease(5), "resetSession clears observed presses");
+  }
+
   runner.printSummary();
   return runner.allPassed() ? 0 : 1;
 }

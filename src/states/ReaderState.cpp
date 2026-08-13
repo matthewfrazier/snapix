@@ -831,6 +831,9 @@ StateTransition ReaderState::update(Core& core) {
           pendingEvent.type == EventType::ButtonRepeat) {
         lastReaderInteractionMs_ = millis();
       }
+      if (pendingEvent.type == EventType::ButtonPress) {
+        navigationController_.notePress(static_cast<int>(pendingEvent.button));
+      }
       if (pendingEvent.type == EventType::ButtonPress && pendingEvent.button == Button::Back) {
         return exitToUI(core);
       }
@@ -842,6 +845,14 @@ StateTransition ReaderState::update(Core& core) {
       }
 
       if (pendingEvent.type != EventType::ButtonRelease) {
+        continue;
+      }
+
+      if (!navigationController_.consumeRelease(static_cast<int>(pendingEvent.button))) {
+        // Press happened in a previous state (e.g. HomeState open shortcut) —
+        // acting on the release would queue a page-turn into the entry load.
+        LOG_INF(TAG, "[INPUT] ignoring release without press button=%d (entry load)",
+                static_cast<int>(pendingEvent.button));
         continue;
       }
 
@@ -921,6 +932,14 @@ StateTransition ReaderState::update(Core& core) {
     if (e.type == EventType::ButtonPress || e.type == EventType::ButtonRelease || e.type == EventType::ButtonRepeat) {
       lastReaderInteractionMs_ = millis();
     }
+    // Press-seen guard: consume releases here, before mode dispatch, so the
+    // mask can't accumulate bits for releases handled by overlay modes.
+    bool releasePressSeen = false;
+    if (e.type == EventType::ButtonPress) {
+      navigationController_.notePress(static_cast<int>(e.button));
+    } else if (e.type == EventType::ButtonRelease) {
+      releasePressSeen = navigationController_.consumeRelease(static_cast<int>(e.button));
+    }
     if (menuMode_) {
       handleMenuInput(core, e);
       continue;
@@ -993,7 +1012,12 @@ StateTransition ReaderState::update(Core& core) {
         break;
 
       case EventType::ButtonRelease:
-        if (!holdNavigated_) {
+        if (!releasePressSeen) {
+          // Press was consumed by a previous state (e.g. HomeState open
+          // shortcut) — do not navigate on its release. Fall through to the
+          // shared cleanup below.
+          LOG_INF(TAG, "[INPUT] ignoring release without press button=%d", static_cast<int>(e.button));
+        } else if (!holdNavigated_) {
           switch (e.button) {
             case Button::Right:
             case Button::Down:

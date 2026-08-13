@@ -16,6 +16,7 @@ void ReaderNavigationController::resetSession() {
   lastCachePreemptRequestedMs_ = 0;
   deferredTurnAwaitingWorkerIdle_ = false;
   deferredTurnIdleLogged_ = false;
+  pressSeenMask_ = 0;
 }
 
 void ReaderNavigationController::enqueuePendingPageTurn(const int direction, const char* reason, const int workerState) {

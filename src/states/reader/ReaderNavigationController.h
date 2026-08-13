@@ -32,7 +32,23 @@ class ReaderNavigationController {
   bool tryConsumeQueuedTurn(bool workerRunning, bool needsRender, bool pendingTocJump, bool pendingPageLoad,
                             bool menuMode, bool bookmarkMode, bool tocMode, int& queuedTurn, uint32_t& queuedForMs);
 
+  // Press-seen guard: a ButtonRelease whose ButtonPress was consumed by a
+  // previous state (e.g. the HomeState open-book shortcut) must not act —
+  // on a cold book the spurious page-back executes during entry load and
+  // terminally OOMs section 0 (trace-wtind-text-images-20260812).
+  void notePress(int buttonId) { pressSeenMask_ |= maskBit(buttonId); }
+  bool consumeRelease(int buttonId) {
+    const uint32_t bit = maskBit(buttonId);
+    const bool seen = (pressSeenMask_ & bit) != 0;
+    pressSeenMask_ &= ~bit;
+    return seen;
+  }
+
  private:
+  static uint32_t maskBit(int buttonId) {
+    return (buttonId >= 0 && buttonId < 32) ? (1u << buttonId) : 0u;
+  }
+
   bool holdNavigated_ = false;
   uint32_t powerPressStartedMs_ = 0;
   int queuedPendingEpubTurn_ = 0;
@@ -41,6 +57,7 @@ class ReaderNavigationController {
   uint32_t lastCachePreemptRequestedMs_ = 0;
   bool deferredTurnAwaitingWorkerIdle_ = false;
   bool deferredTurnIdleLogged_ = false;
+  uint32_t pressSeenMask_ = 0;
 };
 
 }  // namespace snapix::reader
