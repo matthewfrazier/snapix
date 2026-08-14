@@ -683,8 +683,9 @@ bool earlyInit() {
   xtenia::harness().setFileListCallback(
       [](const char* path, Stream* tx, void* /*user*/) -> bool {
         if (strncmp(path, "lfs:", 4) == 0) {
-          const char* lp = path + 4;
-          fs::File dir = LittleFS.open(lp);
+          const auto t = snapix::fsx::lfsTargetFor(path);
+          const char* lp = t.path;
+          fs::File dir = t.fs.open(lp);
           if (!dir || !dir.isDirectory()) {
             tx->printf("L: ls_diag lfs-not-a-dir path=%s\n", lp);
             return false;
@@ -745,15 +746,21 @@ bool earlyInit() {
       });
   xtenia::harness().setFileStatCallback(
       [](const char* path, Stream* tx, void* /*user*/) -> bool {
-        // "lfs" / "lfs:" / bare "/cache*" → internal flash. Anything else
-        // routed to SD isn't reported here yet (SdMan has no cheap
-        // free-bytes accessor without walking the FAT).
+        // "lfs" / "lfs:" / bare "/cache*" → internal flash. Internal flash is
+        // two independent volumes now, so report both — the whole point of the
+        // split is that their free space is not fungible. Anything routed to SD
+        // isn't reported here yet (SdMan has no cheap free-bytes accessor
+        // without walking the FAT).
         if (strncmp(path, "lfs", 3) == 0 || snapix::fsx::isLittleFsPath(path)) {
-          const uint64_t total = LittleFS.totalBytes();
-          const uint64_t used = LittleFS.usedBytes();
-          const uint64_t free = total > used ? total - used : 0;
-          tx->printf("L: df fs=lfs total=%lu used=%lu free=%lu\n",
-                     (unsigned long)total, (unsigned long)used, (unsigned long)free);
+          const auto report = [tx](const char* name, fs::LittleFSFS& fs) {
+            const uint64_t total = fs.totalBytes();
+            const uint64_t used = fs.usedBytes();
+            const uint64_t free = total > used ? total - used : 0;
+            tx->printf("L: df fs=%s total=%lu used=%lu free=%lu\n", name,
+                       (unsigned long)total, (unsigned long)used, (unsigned long)free);
+          };
+          report("books", snapix::fsx::BooksFS);
+          report("cache", LittleFS);
           return true;
         }
         tx->printf("L: df_diag unsupported-fs path=%s\n", path);
@@ -765,10 +772,14 @@ bool earlyInit() {
         // Router follows FsMan conventions (lfs:/, /cache, else SD).
         if (!path || !*path) { tx->printf("L: rm_diag empty-path\n"); return false; }
         const bool lfs = snapix::fsx::isLittleFsPath(path);
-        const char* lp = (strncmp(path, "lfs:", 4) == 0) ? path + 4 : path;
+        // Volume-aware: books paths resolve to the books partition, everything
+        // else to the reader cache volume.
+        const auto tgt = snapix::fsx::lfsTargetFor(path);
+        fs::LittleFSFS& vol = tgt.fs;
+        const char* lp = lfs ? tgt.path : path;
         if (lfs) {
-          if (!LittleFS.exists(lp)) { tx->printf("L: rm_diag not-found path=%s\n", lp); return false; }
-          fs::File probe = LittleFS.open(lp);
+          if (!vol.exists(lp)) { tx->printf("L: rm_diag not-found path=%s\n", lp); return false; }
+          fs::File probe = vol.open(lp);
           if (!probe) { tx->printf("L: rm_diag open-failed path=%s\n", lp); return false; }
           const bool is_dir = probe.isDirectory();
           probe.close();
@@ -777,8 +788,8 @@ bool earlyInit() {
             // Depth-first: for each entry recursively remove, then rmdir.
             // Iterative-friendly via a std::function lambda.
             std::function<bool(const char*)> rmTree = [&](const char* p) -> bool {
-              fs::File dir = LittleFS.open(p);
-              if (!dir || !dir.isDirectory()) { dir.close(); return LittleFS.remove(p); }
+              fs::File dir = vol.open(p);
+              if (!dir || !dir.isDirectory()) { dir.close(); return vol.remove(p); }
               fs::File e = dir.openNextFile();
               while (e) {
                 char child[256];
@@ -789,13 +800,13 @@ bool earlyInit() {
                 e = dir.openNextFile();
               }
               dir.close();
-              return LittleFS.rmdir(p);
+              return vol.rmdir(p);
             };
             bool ok = rmTree(lp);
             tx->printf("L: rm path=%s type=dir ok=%d\n", lp, ok ? 1 : 0);
             return ok;
           }
-          bool ok = LittleFS.remove(lp);
+          bool ok = vol.remove(lp);
           tx->printf("L: rm path=%s type=file ok=%d\n", lp, ok ? 1 : 0);
           return ok;
         }
@@ -910,6 +921,25 @@ bool earlyInit() {
     LOG_INF(TAG, "LittleFS formatted and mounted");
   } else {
     LOG_INF(TAG, "LittleFS mounted");
+  }
+
+  // Books volume — a separate partition so a full shelf can never starve the
+  // reader's (unbounded) page/image cache, nor the cache block book uploads.
+  // Non-fatal: a books mount failure costs flash-resident books, but SD and
+  // the cache still work, so the device stays usable.
+  if (!snapix::fsx::BooksFS.begin(false, "/books", 10, "books")) {
+    LOG_ERR(TAG, "books mount failed, attempting format");
+    if (!snapix::fsx::BooksFS.format() ||
+        !snapix::fsx::BooksFS.begin(false, "/books", 10, "books")) {
+      LOG_ERR(TAG, "books volume unavailable — flash books disabled this boot");
+    } else {
+      LOG_INF(TAG, "books volume formatted and mounted (%u KB free)",
+              (unsigned)((snapix::fsx::BooksFS.totalBytes() - snapix::fsx::BooksFS.usedBytes()) / 1024));
+    }
+  } else {
+    LOG_INF(TAG, "books volume mounted (%u/%u KB used)",
+            (unsigned)(snapix::fsx::BooksFS.usedBytes() / 1024),
+            (unsigned)(snapix::fsx::BooksFS.totalBytes() / 1024));
   }
 
   // v2.0.66: removed `JpegToBmpConverter::warmup()` call here.

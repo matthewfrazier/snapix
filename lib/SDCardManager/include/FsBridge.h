@@ -71,6 +71,28 @@ class IFsFile {
 
 using FsHandle = std::unique_ptr<IFsFile>;
 
+// The user-facing books volume (partition label "books"), mounted by main.cpp
+// at boot. Separate from the stock `LittleFS` global, which owns the "spiffs"
+// partition where the reader keeps its unbounded page/image cache. The split
+// is physical so neither can starve the other — see partitions.csv.
+//
+// Prefer routing through FsManager rather than touching this directly; it is
+// exposed for the mount call and for directory iteration, which FsManager
+// does not wrap.
+extern fs::LittleFSFS BooksFS;
+
+// Backend + backend-relative path for an internal-flash path. Books paths land
+// on BooksFS with the `lfs:/books` segment stripped (that instance is mounted
+// at its own base path); everything else lands on the reader volume.
+struct LfsTarget {
+  fs::LittleFSFS& fs;
+  const char* path;
+};
+inline LfsTarget lfsTargetFor(const char* path) {
+  if (isBooksPath(path)) return {BooksFS, booksRelativePath(path)};
+  return {LittleFS, stripLfsPrefix(path)};
+}
+
 // Adopt an already-open SdFat FsFile into an FsHandle. Lets code paths that
 // still open through SdMan directly (Fb2's image pipeline, cover extraction)
 // hand a file off to APIs that now take IFsFile& — without a wholesale

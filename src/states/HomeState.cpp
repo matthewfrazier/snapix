@@ -1,6 +1,8 @@
 #include "HomeState.h"
 
 #include <LittleFS.h>  // Must precede SdFat to avoid FILE_READ/FILE_WRITE redefinition.
+
+#include <FsBridge.h>  // snapix::fsx::BooksFS — the user books partition.
 #include <Arduino.h>
 #include <Bitmap.h>
 #include <CoverHelpers.h>
@@ -159,7 +161,7 @@ StateTransition HomeState::update(Core& core) {
             // Multi-book picker is future work — see
             // docs/embedded-books-runtime.md.
             {
-              fs::File dir = LittleFS.open("/books");
+              fs::File dir = snapix::fsx::BooksFS.open("/");
               if (dir && dir.isDirectory()) {
                 fs::File f = dir.openNextFile();
                 while (f) {

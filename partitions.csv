@@ -3,20 +3,38 @@
 #   0x000000-0x009000   bootloader (36 KB, fixed)
 #   0x009000-0x00F000   nvs (24 KB)
 #   0x00F000-0x010000   gap (4 KB) — factory must be 64-KB-aligned
-#   0x010000-0xC10000   factory app (12 MB) — grown from 6.25 MB to make
-#                        room for embedded EPUBs (assets/embedded-books/)
-#                        baked into firmware as PROGMEM byte arrays
-#   0xC10000-0xFF0000   spiffs/LittleFS (~3.875 MB) — shrunk from 9.625 MB
-#                        to fund the app grow; still covers the page cache
-#                        + image cache + book bookmarks/progress (no SD).
-#                        Reformat on first boot after repartition.
+#   0x010000-0x710000   factory app (7 MB) — measured 6.06 MB in use
+#                        (dev_harness build, incl. embedded fonts), so ~15%
+#                        headroom. Was 12 MB, which was sized for a survival
+#                        library that never shipped.
+#   0x710000-0xA10000   books (3 MB) — USER storage, LittleFS, label "books".
+#                        Drop EPUBs here (`lfs:/books/…`). Reader never
+#                        writes to it.
+#   0xA10000-0xFF0000   spiffs (5.875 MB) — READER storage, LittleFS, keeps
+#                        the default "spiffs" label so stock LittleFS.begin()
+#                        callers still resolve. Page cache, decoded image
+#                        cache, bookmarks, settings.
 #   0xFF0000-0x1000000  coredump (64 KB)
 #
+# Why two data partitions: the page/image cache has no size budget — eviction
+# is error-path only — so it grows until the filesystem is full. Sharing one
+# volume meant a full shelf could starve the cache (blank-page loops, failed
+# section builds) and a runaway cache could block book uploads. The boundary
+# is now physical: neither side can take space from the other.
+#
+# Sizing: a full read of a 500-page illustrated EPUB wants ~1.1 MB of page
+# caches plus ~4.3 MB of decoded figure BMPs, hence the cache getting the
+# larger share. Both partitions are still larger than the single 3.875 MB
+# volume they replace.
+#
 # History:
-#   v2.0.60: dropped OTA partitions, gave the freed space to LittleFS.
-#   v2.0.66+: shrank LittleFS to fund a larger factory partition so the
-#             survival library (embedded EPUBs) fits in flash.
+#   v2.0.60:  dropped OTA partitions, gave the freed space to LittleFS.
+#   v2.0.66+: shrank LittleFS to 3.875 MB to fund a 12 MB factory partition
+#             for embedded EPUBs.
+#   2026-08:  reclaimed 5 MB of unused app space and split the data area into
+#             separate books/cache partitions.
 nvs,       data, nvs,      0x9000,   0x6000,
-factory,   app,  factory,  0x10000,  0xC00000,
-spiffs,    data, spiffs,   0xC10000, 0x3E0000,
+factory,   app,  factory,  0x10000,  0x700000,
+books,     data, spiffs,   0x710000, 0x300000,
+spiffs,    data, spiffs,   0xA10000, 0x5E0000,
 coredump,  data, coredump, 0xFF0000, 0x10000,

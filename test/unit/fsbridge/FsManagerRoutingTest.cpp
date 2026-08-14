@@ -40,5 +40,35 @@ int main() {
   runner.expectFalse(isLittleFsPath(""), "empty path is not LittleFS");
   runner.expectFalse(isLittleFsPath(nullptr), "null path is not LittleFS");
 
+  // --- books partition -----------------------------------------------------
+  // Internal flash is split in two: a `books` partition the user fills, and a
+  // `spiffs` partition the reader owns for its unbounded cache. The split is
+  // physical so a full book shelf cannot starve the cache (or vice versa).
+  // Path scheme is unchanged — `lfs:/books/…` simply selects the other
+  // backend, so every existing caller keeps working.
+  using snapix::fsx::booksRelativePath;
+  using snapix::fsx::isBooksPath;
+
+  runner.expectTrue(isBooksPath("lfs:/books/a.epub"), "lfs:/books/… is the books partition");
+  runner.expectTrue(isBooksPath("lfs:/books"), "lfs:/books exact is the books partition");
+  runner.expectTrue(isBooksPath("lfs:/books/"), "lfs:/books/ trailing slash");
+
+  runner.expectFalse(isBooksPath("lfs:/cache/x"), "cache stays on the reader partition");
+  runner.expectFalse(isBooksPath("lfs:/booksxyz/a.epub"), "lfs:/booksxyz is NOT a books prefix");
+  runner.expectFalse(isBooksPath("/books/a.epub"), "bare /books is still SD, not the partition");
+  runner.expectFalse(isBooksPath(""), "empty path is not books");
+  runner.expectFalse(isBooksPath(nullptr), "null path is not books");
+
+  // A books path must remain classified as LittleFS — the two predicates are
+  // layered, not exclusive.
+  runner.expectTrue(isLittleFsPath("lfs:/books/a.epub"), "books paths are still LittleFS paths");
+
+  // Relative path handed to the books-partition FS instance (mounted at its
+  // own base path, so the `lfs:/books` segment must come off).
+  runner.expectEqual("/a.epub", booksRelativePath("lfs:/books/a.epub"), "strips lfs:/books prefix");
+  runner.expectEqual("/sub/a.epub", booksRelativePath("lfs:/books/sub/a.epub"), "strips on nested path");
+  runner.expectEqual("/", booksRelativePath("lfs:/books"), "bare books root becomes /");
+  runner.expectEqual("/", booksRelativePath("lfs:/books/"), "books root with slash becomes /");
+
   return runner.allPassed() ? 0 : 1;
 }

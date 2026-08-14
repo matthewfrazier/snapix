@@ -12,6 +12,10 @@
 namespace snapix {
 namespace fsx {
 
+// The books volume. Mounted by main.cpp against partition label "books";
+// until then every operation on it fails closed, which is the safe default.
+fs::LittleFSFS BooksFS;
+
 namespace {
 
 // Static slab allocator for IFsFile impls.
@@ -129,17 +133,11 @@ class LfsFsFile : public IFsFile {
   fs::File file_;
 };
 
-// Strip the "lfs:" prefix if present. Caller keeps ownership; returned
-// pointer aliases `path` past the prefix.
-inline const char* stripLfsPrefix(const char* path) {
-  return (path && std::strncmp(path, "lfs:", 4) == 0) ? path + 4 : path;
-}
-
 // Recursive mkdir on LittleFS. LittleFS.mkdir is single-level, so walk each
 // slash-separated segment and create anything missing. `dirPath` is treated
 // as a directory (no leaf stripping); pass the parent yourself if you have
 // a file path. Idempotent.
-bool littleFsMkdirs(const char* dirPath) {
+bool littleFsMkdirs(fs::LittleFSFS& lfs, const char* dirPath) {
   if (!dirPath || !*dirPath) return false;
   const size_t len = std::strlen(dirPath);
   if (len >= 200) return false;  // sanity — LittleFS name-max is 255 but a full 200-char path is already extreme
@@ -152,7 +150,7 @@ bool littleFsMkdirs(const char* dirPath) {
     if (i == effLen || buf[i] == '/') {
       char save = buf[i];
       buf[i] = '\0';
-      if (!LittleFS.exists(buf) && !LittleFS.mkdir(buf)) {
+      if (!lfs.exists(buf) && !lfs.mkdir(buf)) {
         buf[i] = save;
         return false;
       }
@@ -163,7 +161,7 @@ bool littleFsMkdirs(const char* dirPath) {
 }
 
 // Convenience: mkdirs the parent directory of a file path.
-void ensureLittleFsParent(const char* filePath) {
+void ensureLittleFsParent(fs::LittleFSFS& lfs, const char* filePath) {
   const char* last = std::strrchr(filePath, '/');
   if (!last || last == filePath) return;
   char parent[200];
@@ -171,7 +169,7 @@ void ensureLittleFsParent(const char* filePath) {
   if (dlen >= sizeof(parent)) return;
   std::memcpy(parent, filePath, dlen);
   parent[dlen] = '\0';
-  littleFsMkdirs(parent);
+  littleFsMkdirs(lfs, parent);
 }
 
 }  // namespace
@@ -199,10 +197,10 @@ FsHandle adoptSdFile(FsFile&& f) {
 
 FsHandle FsManager::openForRead(const char* tag, const char* path) {
   if (isLittleFsPath(path)) {
-    const char* lp = stripLfsPrefix(path);
-    fs::File f = LittleFS.open(lp, FILE_READ);
+    const LfsTarget t = lfsTargetFor(path);
+    fs::File f = t.fs.open(t.path, FILE_READ);
     if (!f) {
-      LOG_DBG(tag, "lfs read miss: %s", lp);
+      LOG_DBG(tag, "lfs read miss: %s", t.path);
       return nullptr;
     }
     return std::make_unique<LfsFsFile>(std::move(f));
@@ -214,11 +212,11 @@ FsHandle FsManager::openForRead(const char* tag, const char* path) {
 
 FsHandle FsManager::openForWrite(const char* tag, const char* path) {
   if (isLittleFsPath(path)) {
-    const char* lp = stripLfsPrefix(path);
-    ensureLittleFsParent(lp);
-    fs::File f = LittleFS.open(lp, FILE_WRITE);
+    const LfsTarget t = lfsTargetFor(path);
+    ensureLittleFsParent(t.fs, t.path);
+    fs::File f = t.fs.open(t.path, FILE_WRITE);
     if (!f) {
-      LOG_ERR(tag, "lfs write open failed: %s", lp);
+      LOG_ERR(tag, "lfs write open failed: %s", t.path);
       return nullptr;
     }
     return std::make_unique<LfsFsFile>(std::move(f));
@@ -229,31 +227,46 @@ FsHandle FsManager::openForWrite(const char* tag, const char* path) {
 }
 
 bool FsManager::exists(const char* path) {
-  if (isLittleFsPath(path)) return LittleFS.exists(stripLfsPrefix(path));
+  if (isLittleFsPath(path)) {
+    const LfsTarget t = lfsTargetFor(path);
+    return t.fs.exists(t.path);
+  }
   return SdMan.exists(path);
 }
 
 bool FsManager::remove(const char* path) {
-  if (isLittleFsPath(path)) return LittleFS.remove(stripLfsPrefix(path));
+  if (isLittleFsPath(path)) {
+    const LfsTarget t = lfsTargetFor(path);
+    return t.fs.remove(t.path);
+  }
   return SdMan.remove(path);
 }
 
 bool FsManager::mkdirs(const char* dirPath) {
   if (!dirPath || !*dirPath) return false;
-  if (isLittleFsPath(dirPath)) return littleFsMkdirs(stripLfsPrefix(dirPath));
+  if (isLittleFsPath(dirPath)) {
+    const LfsTarget t = lfsTargetFor(dirPath);
+    return littleFsMkdirs(t.fs, t.path);
+  }
   return SdMan.ensureDirectoryExists(dirPath);
 }
 
 bool FsManager::rename(const char* from, const char* to) {
-  // Cross-backend renames aren't supported; both ends must live on the
-  // same filesystem. Chapter-render callers only rename within /cache.
+  // Cross-backend renames aren't supported; both ends must live on the same
+  // filesystem. That now includes the books/cache split — LittleFS.rename
+  // cannot move a file between partitions, so refuse rather than corrupt.
+  // Chapter-render callers only rename within /cache.
   const bool fromLfs = isLittleFsPath(from);
   const bool toLfs = isLittleFsPath(to);
-  if (fromLfs != toLfs) {
+  if (fromLfs != toLfs || isBooksPath(from) != isBooksPath(to)) {
     LOG_ERR(TAG, "cross-backend rename refused: %s -> %s", from, to);
     return false;
   }
-  if (fromLfs) return LittleFS.rename(stripLfsPrefix(from), stripLfsPrefix(to));
+  if (fromLfs) {
+    const LfsTarget f = lfsTargetFor(from);
+    const LfsTarget t = lfsTargetFor(to);
+    return f.fs.rename(f.path, t.path);
+  }
   return SdMan.rename(from, to);
 }
 

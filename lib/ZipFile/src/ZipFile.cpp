@@ -4,6 +4,7 @@
 #include <Logging.h>
 
 #define TAG "ZIP"
+#include <FsBridge.h>  // snapix::fsx::lfsTargetFor — books vs cache volume
 #include <InflateReader.h>
 #include <SDCardManager.h>
 #include <SharedSpiLock.h>
@@ -292,7 +293,11 @@ bool ZipFile::open() {
     return false;  // No backing source.
   }
   if (filePath.compare(0, 4, "lfs:") == 0) {
-    auto lfr = std::make_unique<LittleFsRandomAccessReader>(filePath.substr(4));
+    // Ask the router which internal volume this path lives on — books and the
+    // reader cache are separate partitions, so "lfs:" alone doesn't identify
+    // the backend.
+    const auto target = snapix::fsx::lfsTargetFor(filePath.c_str());
+    auto lfr = std::make_unique<LittleFsRandomAccessReader>(std::string(target.path), target.fs);
     if (!lfr->open()) return false;
     reader = std::move(lfr);
     return true;

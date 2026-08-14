@@ -93,19 +93,24 @@ class SdRandomAccessReader : public RandomAccessReader {
   }
 };
 
-// LittleFS-backed reader: opens a file on the internal flash partition.
-// Path is passed WITHOUT the `lfs:` prefix (caller strips it).
+// LittleFS-backed reader. Internal flash is more than one volume (books and
+// the reader cache live on separate partitions), so the volume is supplied by
+// the caller rather than assumed — routing decisions belong to FsBridge, not
+// here. Path is passed WITHOUT the `lfs:` prefix and relative to that volume's
+// mount point.
 class LittleFsRandomAccessReader : public RandomAccessReader {
   fs::File file_;
   std::string path_;
+  fs::LittleFSFS& fs_;
   uint32_t size_ = 0;
 
  public:
-  explicit LittleFsRandomAccessReader(std::string path) : path_(std::move(path)) {}
+  explicit LittleFsRandomAccessReader(std::string path, fs::LittleFSFS& fs = LittleFS)
+      : path_(std::move(path)), fs_(fs) {}
 
   bool open() {
     if (file_) return true;
-    file_ = LittleFS.open(path_.c_str(), FILE_READ);
+    file_ = fs_.open(path_.c_str(), FILE_READ);
     if (!file_) return false;
     size_ = static_cast<uint32_t>(file_.size());
     return true;
