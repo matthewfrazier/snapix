@@ -1,5 +1,6 @@
 #pragma once
 
+#include <FsBridge.h>
 #include <SDCardManager.h>
 #include <WebServer.h>
 
@@ -22,7 +23,7 @@ class SnapixWebServer {
 
  private:
   struct UploadState {
-    FsFile file;
+    snapix::fsx::FsHandle file;
     String fileName;
     String path = "/";
     size_t size = 0;

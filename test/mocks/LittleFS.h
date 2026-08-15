@@ -27,6 +27,8 @@ class File {
 
   size_t position() const { return pos_; }
 
+  int available() const { return isOpen_ ? static_cast<int>(buffer_.size() - pos_) : 0; }
+
   bool seek(size_t pos) {
     if (pos > buffer_.size()) return false;
     pos_ = pos;
@@ -82,3 +84,17 @@ class MockLittleFS {
 };
 
 extern MockLittleFS LittleFS;
+
+// The production code names this type `fs::LittleFSFS` and routes between two
+// volumes (books / cache). Host tests collapse both onto the same mock — the
+// surface exists so migrated production code compiles unchanged; the routing
+// itself is covered by FsManagerRoutingTest (pure) and on-device.
+namespace fs {
+using LittleFSFS = MockLittleFS;
+using File = ::File;
+}
+
+#ifndef FILE_READ
+#define FILE_READ "r"
+#endif
+extern MockLittleFS BooksFS;

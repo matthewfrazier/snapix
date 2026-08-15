@@ -93,6 +93,17 @@ class SdFsFile : public IFsFile {
   bool isDirectory() override { return file_ && file_.isDirectory(); }
   Print& asPrint() override { return file_; }
 
+  std::unique_ptr<IFsFile> openNextFile() override {
+    if (!file_) return nullptr;
+    FsFile next = file_.openNextFile();
+    if (!next) return nullptr;
+    return std::make_unique<SdFsFile>(std::move(next));
+  }
+  bool name(char* buf, size_t len) override {
+    if (!file_ || !buf || len == 0) return false;
+    return file_.getName(buf, len);
+  }
+
  private:
   FsFile file_;
 };
@@ -128,6 +139,22 @@ class LfsFsFile : public IFsFile {
   }
   bool isDirectory() override { return file_ && file_.isDirectory(); }
   Print& asPrint() override { return file_; }  // fs::File → Stream → Print
+
+  std::unique_ptr<IFsFile> openNextFile() override {
+    if (!file_) return nullptr;
+    fs::File next = file_.openNextFile();
+    if (!next) return nullptr;
+    return std::make_unique<LfsFsFile>(std::move(next));
+  }
+  bool name(char* buf, size_t len) override {
+    if (!file_ || !buf || len == 0) return false;
+    // fs::File::name() returns the leaf name for LittleFS entries.
+    const char* n = file_.name();
+    if (!n) return false;
+    std::strncpy(buf, n, len - 1);
+    buf[len - 1] = '\0';
+    return true;
+  }
 
  private:
   fs::File file_;
@@ -249,6 +276,15 @@ bool FsManager::mkdirs(const char* dirPath) {
     return littleFsMkdirs(t.fs, t.path);
   }
   return SdMan.ensureDirectoryExists(dirPath);
+}
+
+bool FsManager::rmdir(const char* dirPath) {
+  if (!dirPath || !*dirPath) return false;
+  if (isLittleFsPath(dirPath)) {
+    const LfsTarget t = lfsTargetFor(dirPath);
+    return t.fs.rmdir(t.path);
+  }
+  return SdMan.rmdir(dirPath);
 }
 
 bool FsManager::rename(const char* from, const char* to) {

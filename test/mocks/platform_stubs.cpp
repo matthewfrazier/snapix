@@ -12,6 +12,7 @@ MockSerial Serial;
 MockSPI SPI;
 MockESP ESP;
 MockLittleFS LittleFS;
+MockLittleFS BooksFS;
 
 void MockSerial::printf(const char* fmt, ...) {
   va_list args;

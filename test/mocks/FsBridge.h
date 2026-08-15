@@ -43,9 +43,26 @@ class IFsFile {
   virtual size_t write(uint8_t b) = 0;
   virtual bool isDirectory() = 0;
   virtual Print& asPrint() = 0;
+  // Directory iteration — the mock filesystem is flat, so these are inert
+  // stubs that keep migrated production code compiling. Real coverage is
+  // on-device.
+  virtual std::unique_ptr<IFsFile> openNextFile() = 0;
+  virtual bool name(char* buf, size_t len) = 0;
 };
 
 using FsHandle = std::unique_ptr<IFsFile>;
+
+// Mirrors the production volume router. Both volumes collapse onto the single
+// mock filesystem here, but the call shape matches so production code compiles.
+using ::BooksFS;
+struct LfsTarget {
+  fs::LittleFSFS& fs;
+  const char* path;
+};
+inline LfsTarget lfsTargetFor(const char* path) {
+  if (isBooksPath(path)) return {BooksFS, booksRelativePath(path)};
+  return {::LittleFS, stripLfsPrefix(path)};
+}
 
 namespace detail {
 
@@ -69,6 +86,12 @@ class MockFsFile : public IFsFile {
   Print& asPrint() override {
     static Print sink;  // discard — test coverage for Print-forwarding paths is on-device
     return sink;
+  }
+  std::unique_ptr<IFsFile> openNextFile() override { return nullptr; }
+  bool name(char* buf, size_t len) override {
+    if (!buf || len == 0) return false;
+    buf[0] = '\0';
+    return false;
   }
 
  private:
@@ -99,6 +122,8 @@ class FsManager {
   bool rename(const char* /*from*/, const char* /*to*/) { return true; }
   bool mkdirs(const char* /*dirPath*/) { return true; }
   bool mkdirs(const std::string& /*dirPath*/) { return true; }
+  bool rmdir(const char* /*dirPath*/) { return true; }
+  bool rmdir(const std::string& /*dirPath*/) { return true; }
 
   // Delegates to the shared classifier — production, mock, and
   // FsManagerRoutingTest all use the same rules.

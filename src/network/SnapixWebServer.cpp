@@ -185,7 +185,7 @@ static void sendGzipHtml(WebServer* server, const char* data, size_t len) {
 
 bool SnapixWebServer::flushUploadBuffer() {
   if (upload_.bufferPos > 0 && upload_.file) {
-    const size_t written = upload_.file.write(upload_.buffer.data(), upload_.bufferPos);
+    const size_t written = upload_.file->write(upload_.buffer.data(), upload_.bufferPos);
     if (written != upload_.bufferPos) {
       upload_.bufferPos = 0;
       return false;
@@ -259,7 +259,7 @@ void SnapixWebServer::stop() {
 
   // Clear upload state
   if (upload_.file) {
-    upload_.file.close();
+    upload_.file.reset();
   }
   upload_.fileName = "";
   upload_.path = "/";
@@ -308,10 +308,9 @@ void SnapixWebServer::handleFileListData() {
     }
   }
 
-  FsFile root = SdMan.open(currentPath.c_str());
-  if (!root || !root.isDirectory()) {
+  auto root = FsMan.openForRead("WEB", currentPath.c_str());
+  if (!root || !root->isDirectory()) {
     server_->send(404, "application/json", "[]");
-    if (root) root.close();
     return;
   }
 
@@ -321,22 +320,22 @@ void SnapixWebServer::handleFileListData() {
 
   char name[256];
   bool seenFirst = false;
-  FsFile file = root.openNextFile();
+  auto file = root->openNextFile();
 
   while (file) {
-    file.getName(name, sizeof(name));
+    if (!file->name(name, sizeof(name))) name[0] = '\0';
 
     // Skip hidden items
     if (name[0] != '.' && !FsHelpers::isHiddenFsItem(name)) {
       JsonDocument doc;
       doc["name"] = name;
-      doc["isDirectory"] = file.isDirectory();
+      doc["isDirectory"] = file->isDirectory();
 
-      if (file.isDirectory()) {
+      if (file->isDirectory()) {
         doc["size"] = 0;
         doc["isEpub"] = false;
       } else {
-        doc["size"] = file.size();
+        doc["size"] = file->size();
         doc["isEpub"] = FsHelpers::isEpubFile(name);
       }
 
@@ -352,11 +351,11 @@ void SnapixWebServer::handleFileListData() {
       }
     }
 
-    file.close();
-    file = root.openNextFile();
+    file->close();
+    file = root->openNextFile();
   }
 
-  root.close();
+  root->close();
   server_->sendContent("]");
   server_->sendContent("");
 }
@@ -406,11 +405,12 @@ void SnapixWebServer::handleUpload() {
       return;
     }
 
-    if (SdMan.exists(filePath.c_str())) {
-      SdMan.remove(filePath.c_str());
+    if (FsMan.exists(filePath.c_str())) {
+      FsMan.remove(filePath.c_str());
     }
 
-    if (!SdMan.openFileForWrite("WEB", filePath, upload_.file)) {
+    upload_.file = FsMan.openForWrite("WEB", filePath.c_str());
+    if (!upload_.file) {
       upload_.error = "Failed to create file";
       LOG_ERR(TAG, "Failed to create: %s", filePath.c_str());
       return;
@@ -432,7 +432,7 @@ void SnapixWebServer::handleUpload() {
         if (upload_.bufferPos >= UploadState::BUFFER_SIZE) {
           if (!flushUploadBuffer()) {
             upload_.error = "Write failed - disk full?";
-            upload_.file.close();
+            upload_.file.reset();
             return;
           }
         }
@@ -446,7 +446,7 @@ void SnapixWebServer::handleUpload() {
       if (upload_.error.isEmpty() && !flushUploadBuffer()) {
         upload_.error = "Write failed - disk full?";
       }
-      upload_.file.close();
+      upload_.file.reset();
       if (upload_.error.isEmpty()) {
         upload_.success = true;
         LOG_INF(TAG, "Upload complete: %s (%zu bytes)", upload_.fileName.c_str(), upload_.size);
@@ -460,11 +460,11 @@ void SnapixWebServer::handleUpload() {
     upload_.buffer.clear();
     upload_.buffer.shrink_to_fit();
     if (upload_.file) {
-      upload_.file.close();
+      upload_.file.reset();
       String filePath = upload_.path;
       if (!filePath.endsWith("/")) filePath += "/";
       filePath += upload_.fileName;
-      SdMan.remove(filePath.c_str());
+      FsMan.remove(filePath.c_str());
     }
     upload_.error = "Upload aborted";
     LOG_ERR(TAG, "Upload aborted");
@@ -507,12 +507,12 @@ void SnapixWebServer::handleCreateFolder() {
   if (!folderPath.endsWith("/")) folderPath += "/";
   folderPath += folderName;
 
-  if (SdMan.exists(folderPath.c_str())) {
+  if (FsMan.exists(folderPath.c_str())) {
     server_->send(400, "text/plain", "Folder already exists");
     return;
   }
 
-  if (SdMan.mkdir(folderPath.c_str())) {
+  if (FsMan.mkdirs(folderPath.c_str())) {
     LOG_INF(TAG, "Created folder: %s", folderPath.c_str());
     server_->send(200, "text/plain", "Folder created");
   } else {
@@ -545,27 +545,27 @@ void SnapixWebServer::handleDelete() {
     return;
   }
 
-  if (!SdMan.exists(itemPath.c_str())) {
+  if (!FsMan.exists(itemPath.c_str())) {
     server_->send(404, "text/plain", "Item not found");
     return;
   }
 
   bool success = false;
   if (itemType == "folder") {
-    FsFile dir = SdMan.open(itemPath.c_str());
-    if (dir && dir.isDirectory()) {
-      FsFile entry = dir.openNextFile();
+    auto dir = FsMan.openForRead("WEB", itemPath.c_str());
+    if (dir && dir->isDirectory()) {
+      auto entry = dir->openNextFile();
       if (entry) {
-        entry.close();
-        dir.close();
+        entry->close();
+        dir->close();
         server_->send(400, "text/plain", "Folder not empty");
         return;
       }
-      dir.close();
+      dir->close();
     }
-    success = SdMan.rmdir(itemPath.c_str());
+    success = FsMan.rmdir(itemPath.c_str());
   } else {
-    success = SdMan.remove(itemPath.c_str());
+    success = FsMan.remove(itemPath.c_str());
   }
 
   if (success) {
@@ -595,28 +595,27 @@ void SnapixWebServer::handleDownload() {
     return;
   }
 
-  FsFile file = SdMan.open(filePath.c_str());
-  if (!file || file.isDirectory()) {
-    if (file) file.close();
+  auto file = FsMan.openForRead("WEB", filePath.c_str());
+  if (!file || file->isDirectory()) {
     server_->send(404, "text/plain", "File not found");
     return;
   }
 
-  size_t fileSize = file.size();
+  size_t fileSize = file->size();
 
   server_->sendHeader("Content-Disposition", "attachment; filename=\"" + fileName + "\"");
   server_->setContentLength(fileSize);
   server_->send(200, "application/octet-stream", "");
 
   uint8_t buf[512];
-  while (file.available()) {
-    const int readResult = file.read(buf, sizeof(buf));
+  while (file->available()) {
+    const int readResult = file->read(buf, sizeof(buf));
     if (readResult <= 0) break;
     const size_t bytesRead = static_cast<size_t>(readResult);
     server_->client().write(buf, bytesRead);
   }
 
-  file.close();
+  file->close();
 }
 
 void SnapixWebServer::handleRename() {
@@ -650,7 +649,7 @@ void SnapixWebServer::handleRename() {
     return;
   }
 
-  if (!SdMan.exists(itemPath.c_str())) {
+  if (!FsMan.exists(itemPath.c_str())) {
     server_->send(404, "text/plain", "Item not found");
     return;
   }
@@ -659,12 +658,12 @@ void SnapixWebServer::handleRename() {
   int lastSlash = itemPath.lastIndexOf('/');
   String newPath = (lastSlash <= 0) ? "/" + newName : itemPath.substring(0, lastSlash) + "/" + newName;
 
-  if (SdMan.exists(newPath.c_str())) {
+  if (FsMan.exists(newPath.c_str())) {
     server_->send(400, "text/plain", "An item with that name already exists");
     return;
   }
 
-  if (SdMan.rename(itemPath.c_str(), newPath.c_str())) {
+  if (FsMan.rename(itemPath.c_str(), newPath.c_str())) {
     LOG_INF(TAG, "Renamed: %s -> %s", itemPath.c_str(), newPath.c_str());
     server_->send(200, "text/plain", "Renamed");
   } else {

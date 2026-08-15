@@ -67,6 +67,18 @@ class IFsFile {
   // Epub::readItemContentsToStream) borrow this reference; ownership stays
   // with the FsHandle and the reference is invalidated by close().
   virtual Print& asPrint() = 0;
+
+  // -- directory iteration --------------------------------------------------
+  // Only meaningful when isDirectory(). openNextFile() walks entries once,
+  // returning nullptr at the end; name() fills `buf` with the entry's leaf
+  // name (not a full path) and returns false if unavailable.
+  //
+  // These exist so callers that list directories — the web file manager, and
+  // WebDAV PROPFIND — can be backend-agnostic. Without them such callers had
+  // to reach past the router straight to SdFat, which silently broke on
+  // SD-less units and would bypass the books/cache split.
+  virtual std::unique_ptr<IFsFile> openNextFile() = 0;
+  virtual bool name(char* buf, size_t len) = 0;
 };
 
 using FsHandle = std::unique_ptr<IFsFile>;
@@ -124,6 +136,10 @@ class FsManager {
   // only need mkdirs() when they want a directory that has no file yet.
   bool mkdirs(const char* dirPath);
   bool mkdirs(const std::string& dirPath) { return mkdirs(dirPath.c_str()); }
+  // Remove a single empty directory. Non-recursive on both backends —
+  // callers that want a tree walk it themselves.
+  bool rmdir(const char* dirPath);
+  bool rmdir(const std::string& dirPath) { return rmdir(dirPath.c_str()); }
 
   // True if the routing rules send this path to LittleFS. Exposed mostly
   // for tests and for the rare caller that needs to skip a shared-bus
