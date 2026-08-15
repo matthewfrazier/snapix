@@ -60,6 +60,19 @@ Result<void> Network::init() {
   }
 
   WiFi.persistent(false);
+
+  // Surface the 802.11 disconnect reason. Arduino exposes a name lookup but
+  // no getter for the last reason, so the only way to see it is the event.
+  // Without this a bad passphrase, an out-of-range AP and an AP that refuses
+  // the association all present identically as a 15s timeout.
+  WiFi.onEvent(
+      [](arduino_event_id_t, arduino_event_info_t info) {
+        const uint8_t reason = info.wifi_sta_disconnected.reason;
+        LOG_ERR(TAG, "STA disconnected: reason=%u (%s)", reason,
+                WiFi.disconnectReasonName(static_cast<wifi_err_reason_t>(reason)));
+      },
+      ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+
   resetStationForScan();
 
   initialized_ = true;
@@ -106,7 +119,11 @@ Result<void> Network::connect(const char* ssid, const char* password) {
 
   while (WiFi.status() != WL_CONNECTED) {
     if (millis() - startMs > TIMEOUT_MS) {
-      LOG_ERR(TAG, "Connection timeout");
+      // Log the final status: 1=NO_SSID_AVAIL, 4=CONNECT_FAILED (usually a
+      // bad passphrase), 6=DISCONNECTED. Without it every failure mode looks
+      // identical on screen ("Connection failed") and the only way to tell a
+      // wrong password from an out-of-range AP is to guess.
+      LOG_ERR(TAG, "Connection timeout (status=%d)", static_cast<int>(WiFi.status()));
       return ErrVoid(Error::Timeout);
     }
     delay(100);

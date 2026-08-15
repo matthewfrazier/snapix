@@ -112,6 +112,12 @@
 #define SNAPIX_SETTINGS_FILE SNAPIX_DIR "/settings.bin"
 #define SNAPIX_STATE_FILE SNAPIX_DIR "/state.bin"
 #define SNAPIX_WIFI_FILE SNAPIX_DIR "/wifi.bin"
+// Wi-Fi credentials live on internal flash. SNAPIX_DIR is an SD path, and
+// this hardware ships without a card — a credential store that cannot
+// persist makes the user retype a password on every visit to the network
+// screen. The SD path stays readable so a unit that does have a card keeps
+// its saved networks.
+#define SNAPIX_WIFI_FILE_LFS "lfs:" SNAPIX_DIR "/wifi.bin"
 
 // Page-cache root — v2.0.60 moved to LittleFS (internal flash).  Image BMPs
 // already lived under /img/ on LittleFS since v2.0.53; the page-cache split

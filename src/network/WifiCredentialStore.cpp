@@ -2,7 +2,7 @@
 
 #include <Arduino.h>
 #include <Logging.h>
-#include <SDCardManager.h>
+#include <FsBridge.h>
 
 #include <cstring>
 
@@ -32,13 +32,12 @@ void WifiCredentialStore::obfuscate(char* data, size_t len) const {
 }
 
 bool WifiCredentialStore::saveToFile() const {
-  SdMan.mkdir(SNAPIX_DIR);
-
-  FsFile file;
-  if (!SdMan.openFileForWrite("WCS", SNAPIX_WIFI_FILE, file)) {
+  auto handle = FsMan.openForWrite("WCS", SNAPIX_WIFI_FILE_LFS);
+  if (!handle) {
     LOG_ERR(TAG, "Failed to open wifi.bin for write");
     return false;
   }
+  auto& file = *handle;
 
   file.write(WIFI_FILE_VERSION);
   file.write(count_);
@@ -66,10 +65,15 @@ bool WifiCredentialStore::saveToFile() const {
 }
 
 bool WifiCredentialStore::loadFromFile() {
-  FsFile file;
-  if (!SdMan.openFileForRead("WCS", SNAPIX_WIFI_FILE, file)) {
+  // Internal flash first; fall back to the legacy SD location so a unit that
+  // has a card with saved networks keeps them on the first run after this
+  // change. The next save writes to flash.
+  auto handle = FsMan.openForRead("WCS", SNAPIX_WIFI_FILE_LFS);
+  if (!handle) handle = FsMan.openForRead("WCS", SNAPIX_WIFI_FILE);
+  if (!handle) {
     return false;
   }
+  auto& file = *handle;
 
   uint8_t version = file.read();
   if (version != WIFI_FILE_VERSION) {
