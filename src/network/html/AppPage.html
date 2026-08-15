@@ -208,11 +208,14 @@
 
 <script>
 var activeTab = 'books';
-var booksPath = '/';
+// Books live on the internal `books` flash partition, not SD. A bare '/'
+// routes to the SD backend, which is empty (and absent) on this hardware.
+var BOOKS_ROOT = 'lfs:/books';
+var booksPath = BOOKS_ROOT;
 var fontsPath = '/config/fonts';
 
 var TAB_CFG = {
-  books:  {base:'/',             accept:'.epub,.fb2,.xtc,.xtch,.xtg,.xth,.txt,.text,.md,.markdown,.html,.htm,.jpg,.jpeg,.png,.bmp', browsable:true},
+  books:  {base:BOOKS_ROOT,      accept:'.epub,.fb2,.xtc,.xtch,.xtg,.xth,.txt,.text,.md,.markdown,.html,.htm,.jpg,.jpeg,.png,.bmp', browsable:true},
   sleep:  {base:'/sleep',        accept:'.bmp', browsable:false},
   fonts:  {base:'/config/fonts', accept:'.epdfont,.bin', browsable:true},
   themes: {base:'/config/themes',accept:'.theme', browsable:false}
@@ -230,7 +233,7 @@ document.getElementById('tabs').addEventListener('click',function(e){
 
 function switchTab(tab){
   activeTab=tab;
-  booksPath='/';
+  booksPath=BOOKS_ROOT;
   fontsPath='/config/fonts';
   document.querySelectorAll('#tabs button').forEach(function(b){b.classList.toggle('active',b.dataset.tab===tab)});
   document.querySelectorAll('.panel').forEach(function(p){p.classList.toggle('active',p.id==='panel-'+tab)});
@@ -269,13 +272,13 @@ function updateBreadcrumbs(tab){
   function mkSep(){var s=document.createElement('span');s.className='sep';s.textContent='/';return s}
   function mkCur(text){var s=document.createElement('span');s.className='cur';s.textContent=text;return s}
 
-  var rootLabel=tab==='books'?'SD':'/fonts';
+  var rootLabel=tab==='books'?'Books':'/fonts';
   el.appendChild(mkLink(rootLabel,function(){navigateFolder(tab,base)}));
 
   var relPath=path;
-  if(tab==='fonts'){relPath=path.length>base.length?path.substring(base.length):''}
-  var segs=(tab==='books'?relPath:relPath).split('/').filter(Boolean);
-  if(tab==='books'&&relPath==='/')segs=[];
+  if(relPath.length>base.length&&relPath.indexOf(base)===0){relPath=relPath.substring(base.length)}
+  else if(relPath===base){relPath=''}
+  var segs=relPath.split('/').filter(Boolean);
 
   var built=base==='/'?'':base;
   segs.forEach(function(seg,i){

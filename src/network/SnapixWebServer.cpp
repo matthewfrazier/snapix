@@ -95,6 +95,22 @@ static uint32_t tryComposeNfc(uint32_t base, uint32_t combining) {
   return 0;  // no composition found — keep as-is
 }
 
+// Thin String adapters over the shared path rules (FsRoutingRules.h) so every
+// handler treats a caller-supplied path identically. Handlers used to inline
+// `if (!p.startsWith("/")) p = "/" + p;`, which mangles the `lfs:` scheme
+// prefix into `/lfs:` and sends internal-flash paths to the SD backend.
+static String normalizePath(const String& in) {
+  return String(snapix::fsx::normalizeRequestPath(std::string(in.c_str())).c_str());
+}
+
+// True for the root of any volume the UI can browse. Destructive handlers
+// refuse these — deleting a volume root is never what the user meant.
+static bool isVolumeRoot(const String& normalized) {
+  if (normalized == "/" || normalized == "lfs:/") return true;
+  return snapix::fsx::isBooksPath(normalized.c_str()) &&
+         std::strcmp(snapix::fsx::booksRelativePath(normalized.c_str()), "/") == 0;
+}
+
 static String normalizeFilenameNFC(const String& input) {
   const char* s = input.c_str();
   const size_t len = input.length();
@@ -299,13 +315,7 @@ void SnapixWebServer::handleStatus() {
 void SnapixWebServer::handleFileListData() {
   String currentPath = "/";
   if (server_->hasArg("path")) {
-    currentPath = server_->arg("path");
-    if (!currentPath.startsWith("/")) {
-      currentPath = "/" + currentPath;
-    }
-    if (currentPath.length() > 1 && currentPath.endsWith("/")) {
-      currentPath = currentPath.substring(0, currentPath.length() - 1);
-    }
+    currentPath = normalizePath(server_->arg("path"));
   }
 
   auto root = FsMan.openForRead("WEB", currentPath.c_str());
@@ -378,13 +388,7 @@ void SnapixWebServer::handleUpload() {
     upload_.buffer.resize(UploadState::BUFFER_SIZE);
 
     if (server_->hasArg("path")) {
-      upload_.path = server_->arg("path");
-      if (!upload_.path.startsWith("/")) {
-        upload_.path = "/" + upload_.path;
-      }
-      if (upload_.path.length() > 1 && upload_.path.endsWith("/")) {
-        upload_.path = upload_.path.substring(0, upload_.path.length() - 1);
-      }
+      upload_.path = normalizePath(server_->arg("path"));
     } else {
       upload_.path = "/";
     }
@@ -494,13 +498,7 @@ void SnapixWebServer::handleCreateFolder() {
 
   String parentPath = "/";
   if (server_->hasArg("path")) {
-    parentPath = server_->arg("path");
-    if (!parentPath.startsWith("/")) {
-      parentPath = "/" + parentPath;
-    }
-    if (parentPath.length() > 1 && parentPath.endsWith("/")) {
-      parentPath = parentPath.substring(0, parentPath.length() - 1);
-    }
+    parentPath = normalizePath(server_->arg("path"));
   }
 
   String folderPath = parentPath;
@@ -529,13 +527,10 @@ void SnapixWebServer::handleDelete() {
   String itemPath = server_->arg("path");
   String itemType = server_->hasArg("type") ? server_->arg("type") : "file";
 
-  if (itemPath.isEmpty() || itemPath == "/") {
+  itemPath = normalizePath(itemPath);
+  if (isVolumeRoot(itemPath)) {
     server_->send(400, "text/plain", "Cannot delete root");
     return;
-  }
-
-  if (!itemPath.startsWith("/")) {
-    itemPath = "/" + itemPath;
   }
 
   // Security: prevent deletion of hidden/system files
@@ -583,7 +578,8 @@ void SnapixWebServer::handleDownload() {
   }
 
   String filePath = server_->arg("path");
-  if (filePath.isEmpty() || !filePath.startsWith("/") || filePath.indexOf("..") >= 0) {
+  filePath = normalizePath(filePath);
+  if (isVolumeRoot(filePath) || filePath.indexOf("..") >= 0) {
     server_->send(400, "text/plain", "Invalid path");
     return;
   }
@@ -627,13 +623,10 @@ void SnapixWebServer::handleRename() {
   String itemPath = server_->arg("path");
   String newName = server_->arg("newName");
 
-  if (itemPath.isEmpty() || itemPath == "/" || newName.isEmpty() || itemPath.indexOf("..") >= 0) {
+  itemPath = normalizePath(itemPath);
+  if (isVolumeRoot(itemPath) || newName.isEmpty() || itemPath.indexOf("..") >= 0) {
     server_->send(400, "text/plain", "Invalid parameters");
     return;
-  }
-
-  if (!itemPath.startsWith("/")) {
-    itemPath = "/" + itemPath;
   }
 
   // Security: reject path traversal and hidden names

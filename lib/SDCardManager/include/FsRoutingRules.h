@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstring>
+#include <string>
 
 namespace snapix {
 namespace fsx {
@@ -53,6 +54,24 @@ inline const char* booksRelativePath(const char* path) {
   const char* rest = path + 10;  // strlen("lfs:/books")
   if (rest[0] == '\0' || (rest[0] == '/' && rest[1] == '\0')) return "/";
   return rest;
+}
+
+
+// Normalize a caller-supplied path from the web / WebDAV layer before it
+// reaches the router: guarantee a leading slash on the path part and drop a
+// trailing slash except at root.
+//
+// The scheme prefix has to stay at position 0. The obvious form of this —
+// `if (!p.startsWith("/")) p = "/" + p;` — rewrites "lfs:/books" as
+// "/lfs:/books", which isLittleFsPath() then classifies as SD, making the
+// whole internal-flash volume unaddressable from the web UI on a unit that
+// has no SD card at all.
+inline std::string normalizeRequestPath(const std::string& in) {
+  const bool lfs = in.compare(0, 4, "lfs:") == 0;
+  std::string body = lfs ? in.substr(4) : in;
+  if (body.empty() || body[0] != '/') body.insert(body.begin(), '/');
+  while (body.size() > 1 && body.back() == '/') body.pop_back();
+  return lfs ? "lfs:" + body : body;
 }
 
 }  // namespace fsx

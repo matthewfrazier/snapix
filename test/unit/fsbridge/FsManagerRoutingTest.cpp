@@ -70,5 +70,27 @@ int main() {
   runner.expectEqual("/", booksRelativePath("lfs:/books"), "bare books root becomes /");
   runner.expectEqual("/", booksRelativePath("lfs:/books/"), "books root with slash becomes /");
 
+  // --- request-path normalization -----------------------------------------
+  // The web/WebDAV layer normalizes caller-supplied paths before handing them
+  // to the router. The naive "if it doesn't start with / prepend one" form
+  // turns "lfs:/books" into "/lfs:/books", which the classifier then routes to
+  // SD — the whole internal-flash volume becomes unaddressable from the web
+  // UI. Normalization has to leave the scheme prefix at position 0.
+  using snapix::fsx::normalizeRequestPath;
+
+  runner.expectEqual("lfs:/books", normalizeRequestPath("lfs:/books"), "lfs: prefix survives normalization");
+  runner.expectEqual("lfs:/books", normalizeRequestPath("lfs:/books/"), "trailing slash trimmed under lfs:");
+  runner.expectEqual("lfs:/", normalizeRequestPath("lfs:/"), "lfs: root keeps its slash");
+  runner.expectEqual("lfs:/", normalizeRequestPath("lfs:"), "bare lfs: gains a root slash");
+  runner.expectEqual("lfs:/books/a.epub", normalizeRequestPath("lfs:books/a.epub"),
+                     "missing slash inserted after the scheme, not before it");
+  runner.expectTrue(snapix::fsx::isLittleFsPath(normalizeRequestPath("lfs:/books/").c_str()),
+                    "normalized books path still routes to LittleFS");
+
+  runner.expectEqual("/", normalizeRequestPath("/"), "SD root unchanged");
+  runner.expectEqual("/sub", normalizeRequestPath("/sub/"), "trailing slash trimmed on SD");
+  runner.expectEqual("/sub", normalizeRequestPath("sub"), "leading slash added on SD");
+  runner.expectEqual("/", normalizeRequestPath(""), "empty path becomes root");
+
   return runner.allPassed() ? 0 : 1;
 }
