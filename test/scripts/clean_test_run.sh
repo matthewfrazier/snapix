@@ -6,6 +6,13 @@
 # that number went into a commit message. Always use this before claiming a
 # suite result.
 #
+# Build failures are derived from ground truth — configured target minus
+# produced binary — not by grepping the build log. The log-grep version of
+# this script reported false failures: a successful compile also prints
+# "Building CXX object CMakeFiles/<target>.dir/...", so any target that
+# happened to recompile (e.g. because a shared header changed) was counted
+# as broken.
+#
 # Usage: test/scripts/clean_test_run.sh
 set -uo pipefail
 
@@ -16,16 +23,21 @@ rm -rf build/bin
 ./scripts/build_tests.sh > "$log" 2>&1
 build_rc=$?
 
-built=$(ls build/bin 2>/dev/null | wc -l)
-failed_targets=$(grep -oE 'CMakeFiles/[A-Za-z0-9_]+\.dir' "$log" 2>/dev/null \
-  | sed 's|CMakeFiles/||; s|\.dir||' | sort -u)
-n_failed=$(printf '%s' "$failed_targets" | grep -c . || true)
+configured=$(ls -d build/CMakeFiles/*.dir 2>/dev/null \
+  | xargs -r -n1 basename | sed 's/\.dir$//' | sort -u)
+built=$(ls build/bin 2>/dev/null | sort -u)
+missing=$(comm -23 <(printf '%s\n' "$configured") <(printf '%s\n' "$built"))
+
+n_configured=$(printf '%s' "$configured" | grep -c . || true)
+n_built=$(printf '%s' "$built" | grep -c . || true)
+n_missing=$(printf '%s' "$missing" | grep -c . || true)
 
 echo "build exit: $build_rc"
-echo "targets built: $built"
-echo "targets failing to BUILD: $n_failed"
-if [[ $n_failed -gt 0 ]]; then
-  echo "$failed_targets" | sed 's/^/  /'
+echo "targets configured: $n_configured"
+echo "targets built: $n_built"
+echo "targets failing to BUILD: $n_missing"
+if [[ $n_missing -gt 0 ]]; then
+  printf '%s\n' "$missing" | sed 's/^/  /'
   echo "(build log: $log)"
 fi
 echo

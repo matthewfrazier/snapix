@@ -54,7 +54,13 @@ enum class SyncMode : uint8_t {
 namespace BufferSize {
 constexpr size_t Path = 256;
 constexpr size_t Text = 512;
-constexpr size_t Decompress = 8192;
+// Shared read/write staging buffer for bulk file transfer (web server,
+// and WebDAV when it lands). 2048 is measured, not guessed: sweeping the
+// download chunk size on-device gave 85-150 KB/s at 256-512 B, ~410 KB/s
+// at 2048, then back down to ~150 KB/s at 8192 — writes larger than the
+// lwIP send window block waiting for ACKs. Replaces a `Decompress = 8192`
+// buffer that no code ever referenced.
+constexpr size_t Transfer = 2048;
 constexpr size_t Title = 128;
 constexpr size_t Author = 64;
 constexpr size_t TocTitle = 64;

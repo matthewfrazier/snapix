@@ -34,7 +34,10 @@ struct Core {
   struct Buffers {
     char path[BufferSize::Path];
     char text[BufferSize::Text];
-    uint8_t decompress[BufferSize::Decompress];
+    // One bulk transfer runs at a time — the web server is serviced from
+    // the loop task and handles a single client per pass — so this is
+    // shared rather than per-handler. Do not hold it across a yield.
+    uint8_t transfer[BufferSize::Transfer];
   } buf;
 
   // === Pending operations ===

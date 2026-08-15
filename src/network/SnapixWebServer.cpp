@@ -9,6 +9,7 @@
 #include <esp_heap_caps.h>
 
 #include "../config.h"
+#include "../core/Core.h"
 #include "html/AppPageHtml.generated.h"
 
 #define TAG "WEBSERVER"
@@ -603,9 +604,14 @@ void SnapixWebServer::handleDownload() {
   server_->setContentLength(fileSize);
   server_->send(200, "application/octet-stream", "");
 
-  uint8_t buf[512];
+  // Stage through the shared transfer buffer rather than a stack array: the
+  // Arduino loop task has 8192 bytes and its measured high-water use is
+  // already 4476, so a 4 KB frame here would not fit, and even 2 KB on the
+  // stack leaves under 1.7 KB of headroom on a path that also runs the HTTP
+  // parser.
+  uint8_t* buf = snapix::core.buf.transfer;
   while (file->available()) {
-    const int readResult = file->read(buf, sizeof(buf));
+    const int readResult = file->read(buf, snapix::BufferSize::Transfer);
     if (readResult <= 0) break;
     const size_t bytesRead = static_cast<size_t>(readResult);
     server_->client().write(buf, bytesRead);
