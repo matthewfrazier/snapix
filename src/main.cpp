@@ -86,6 +86,7 @@
 // New refactored core system
 #include "core/BootMode.h"
 #include "core/CrashDebug.h"
+#include "core/Clock.h"
 #include "core/Core.h"
 #include "core/StateMachine.h"
 #include "images/SnapixLogo.h"
@@ -941,6 +942,11 @@ bool earlyInit() {
             (unsigned)(snapix::fsx::BooksFS.usedBytes() / 1024),
             (unsigned)(snapix::fsx::BooksFS.totalBytes() / 1024));
   }
+
+  // Clock comes up after the filesystem: a cold boot restores its state from
+  // flash, and a deep-sleep wake needs the drift correction applied before
+  // anything timestamps a file.
+  SNAPIX_CLOCK.begin();
 
   // v2.0.66: removed `JpegToBmpConverter::warmup()` call here.
   //

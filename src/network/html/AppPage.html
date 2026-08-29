@@ -79,6 +79,7 @@
     .item-name{color:#f3f4f6;font-weight:600;word-break:break-all;margin:8px 0 14px}
     footer{text-align:center;padding:16px;color:#4b5563;font-size:.8em;margin-top:auto}
     footer a{color:#6b7280}
+    .clock-note{display:block;margin-bottom:4px}
     @media(max-width:600px){
       .container{padding:10px}
       nav button{padding:10px 12px;font-size:.85em}
@@ -204,7 +205,7 @@
   </div>
 </div>
 
-<footer><a href="https://github.com/bigbag/snapix-reader">Snapix Reader</a></footer>
+<footer><span id="clockNote" class="clock-note"></span><a href="https://github.com/bigbag/snapix-reader">Snapix Reader</a></footer>
 
 <script>
 var activeTab = 'books';
@@ -225,6 +226,25 @@ var TAB_CFG = {
 function fmtSize(b){if(!b)return'0 B';var k=1024,u=['B','KB','MB','GB'];var i=Math.floor(Math.log(b)/Math.log(k));return parseFloat((b/Math.pow(k,i)).toFixed(1))+' '+u[i]}
 function post(url,params){return new Promise(function(ok,fail){var fd=new FormData();for(var k in params)fd.append(k,params[k]);var x=new XMLHttpRequest();x.open('POST',url,true);x.onload=function(){x.status<300?ok(x.responseText):fail(x.responseText)};x.onerror=function(){fail('Network error')};x.send(fd)})}
 function getPath(tab){return tab==='books'?booksPath:tab==='fonts'?fontsPath:TAB_CFG[tab].base}
+
+// --- Clock ---
+// The device has no clock crystal and may never reach an NTP server, so the
+// browser hands over its own time whenever this page is opened. Costs the
+// user nothing and keeps the clock honest on a device that is otherwise
+// offline. Silent on success; the clock is not what they came here for.
+function syncClock(){
+  var body='epoch='+Math.floor(Date.now()/1000)+'&offset='+(-new Date().getTimezoneOffset());
+  var x=new XMLHttpRequest();
+  x.open('POST','/api/time',true);
+  x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+  x.onload=function(){
+    var el=document.getElementById('clockNote');
+    if(!el)return;
+    el.textContent = x.status===200 ? 'Device clock synced to this browser.' : 'Clock sync failed.';
+  };
+  x.send(body);
+}
+syncClock();
 
 // --- Tabs ---
 document.getElementById('tabs').addEventListener('click',function(e){

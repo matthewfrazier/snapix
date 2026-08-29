@@ -10,6 +10,7 @@
 #include <ctime>
 
 #include "../Battery.h"
+#include "../core/Clock.h"
 #include "../core/Core.h"
 #include "../network/WifiCredentialStore.h"
 #include "../ui/Elements.h"
@@ -127,6 +128,9 @@ static void syncNtpWithConnection() {
     count = 2;
   }
   LOG_INF(TAG, "NTP servers: %s", state.ntpServers);
+  // Snapshot before SNTP steps the clock, so the drift estimate below has
+  // something to compare against.
+  const int64_t beforeSync = static_cast<int64_t>(time(nullptr));
   configTime(state.utcOffset * 3600, 0, servers[0], count > 1 ? servers[1] : nullptr, count > 2 ? servers[2] : nullptr);
 
   bool synced = false;
@@ -141,6 +145,10 @@ static void syncNtpWithConnection() {
   if (synced && getLocalTime(&timeinfo, 0)) {
     LOG_INF(TAG, "NTP sync OK: %04d-%02d-%02d %02d:%02d:%02d", timeinfo.tm_year + 1900, timeinfo.tm_mon + 1,
             timeinfo.tm_mday, timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec);
+    // Route the result back through Clock so an NTP sync feeds the same drift
+    // learning as a manual one — SNTP has already stepped the system clock, so
+    // this records the correction rather than applying it.
+    SNAPIX_CLOCK.setEpoch(static_cast<int64_t>(time(nullptr)), snapix::chrono::TimeSource::Ntp, beforeSync);
   } else {
     LOG_ERR(TAG, "NTP sync timeout");
   }
@@ -191,6 +199,22 @@ void enter(Core& core) {
   state.menuSelected = 0;
 
   loadSettings(core);
+  state.lastNtpSyncMs = millis();
+
+  // NTP is optional. The device keeps time across deep sleep on its own RTC
+  // (see core/Clock.h), and can be set from a browser over its own access
+  // point, so a unit that never reaches a network still has a working clock.
+  // Opening this app used to force a WiFi connect and block on failure —
+  // which made the clock unusable exactly when the network was.
+  if (SNAPIX_CLOCK.confidence() != snapix::chrono::ClockConfidence::Unset) {
+    LOG_INF(TAG, "clock already set (src=%s), skipping NTP",
+            snapix::chrono::timeSourceName(SNAPIX_CLOCK.source()));
+    return;
+  }
+  if (NTP_SYNC_INTERVALS[state.ntpSyncSetting] == 0) {
+    LOG_INF(TAG, "clock unset and NTP disabled; showing unset clock");
+    return;
+  }
 
   ui::centeredMessage(renderer, THEME, THEME.uiFontId, "Syncing time...");
   renderer.displayBuffer();
@@ -201,13 +225,16 @@ void enter(Core& core) {
   } else {
     syncNtpAutoConnect(core);
   }
-  state.lastNtpSyncMs = millis();
 }
 
 bool update(Core& core) {
   const unsigned long now = millis();
 
   // Periodic NTP sync
+  // Periodic re-sync is a refinement, not a requirement: it corrects drift
+  // when a network happens to be reachable. Clock::setEpoch learns the drift
+  // rate from the size of each correction, so even occasional syncs improve
+  // the intervals in between.
   uint32_t ntpInterval = NTP_SYNC_INTERVALS[state.ntpSyncSetting];
   if (ntpInterval > 0 && now - state.lastNtpSyncMs >= ntpInterval) {
     core.cpu.unthrottle();

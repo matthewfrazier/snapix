@@ -20,6 +20,8 @@
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 
+#include "../core/Clock.h"
+
 #include <string>
 #include <vector>
 
@@ -78,6 +80,11 @@ void SleepState::enter(Core& core) {
   if (core.network.isInitialized()) {
     core.network.shutdown();
   }
+
+  // Stamp the clock before the filesystem goes down: the wake path needs the
+  // going-to-sleep timestamp to measure and drift-correct the sleep interval,
+  // and save() needs a mounted filesystem.
+  SNAPIX_CLOCK.onBeforeSleep();
 
   // Power down peripherals before deep sleep to minimize current draw
   SdMan.end();

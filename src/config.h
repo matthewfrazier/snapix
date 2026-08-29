@@ -118,6 +118,9 @@
 // screen. The SD path stays readable so a unit that does have a card keeps
 // its saved networks.
 #define SNAPIX_WIFI_FILE_LFS "lfs:" SNAPIX_DIR "/wifi.bin"
+// Clock state (drift rate, last-set time, UTC offset). Internal flash for the
+// same reason as wifi.bin: this hardware may have no SD card.
+#define SNAPIX_CLOCK_FILE "lfs:" SNAPIX_DIR "/clock.bin"
 
 // Page-cache root — v2.0.60 moved to LittleFS (internal flash).  Image BMPs
 // already lived under /img/ on LittleFS since v2.0.53; the page-cache split

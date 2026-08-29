@@ -9,6 +9,7 @@
 #include <esp_heap_caps.h>
 
 #include "../config.h"
+#include "../core/Clock.h"
 #include "../core/Core.h"
 #include "html/AppPageHtml.generated.h"
 
@@ -245,6 +246,7 @@ void SnapixWebServer::begin() {
   // Setup routes
   server_->on("/", HTTP_GET, [this] { handleRoot(); });
   server_->on("/api/status", HTTP_GET, [this] { handleStatus(); });
+  server_->on("/api/time", HTTP_POST, [this] { handleSetTime(); });
   server_->on("/api/files", HTTP_GET, [this] { handleFileListData(); });
   server_->on("/download", HTTP_GET, [this] { handleDownload(); });
   server_->on("/upload", HTTP_POST, [this] { handleUploadPost(); }, [this] { handleUpload(); });
@@ -310,6 +312,35 @@ void SnapixWebServer::handleStatus() {
            SNAPIX_VERSION, ipAddr.c_str(), apMode_ ? "AP" : "STA", apMode_ ? 0 : WiFi.RSSI(), ESP.getFreeHeap(),
            millis() / 1000);
 
+  server_->send(200, "application/json", json);
+}
+
+// Adopt the browser's clock. This is the primary way to set time on a unit
+// that cannot reach an NTP server: the device hosts its own access point, so
+// a phone can join it with no infrastructure WiFi at all and the page hands
+// over its own clock. Accurate to the request latency, which on a LAN is
+// far below the minute this display shows.
+void SnapixWebServer::handleSetTime() {
+  if (!server_->hasArg("epoch")) {
+    server_->send(400, "text/plain", "Missing epoch");
+    return;
+  }
+
+  const int64_t epoch = strtoll(server_->arg("epoch").c_str(), nullptr, 10);
+  if (server_->hasArg("offset")) {
+    SNAPIX_CLOCK.setUtcOffsetMinutes(static_cast<int16_t>(server_->arg("offset").toInt()));
+  }
+
+  if (!SNAPIX_CLOCK.setEpoch(epoch, snapix::chrono::TimeSource::Browser)) {
+    server_->send(400, "text/plain", "Implausible epoch");
+    return;
+  }
+
+  char json[160];
+  snprintf(json, sizeof(json), "{\"epoch\":%lld,\"offsetMinutes\":%d,\"driftPpm\":%d,\"source\":\"%s\"}",
+           (long long)SNAPIX_CLOCK.nowEpoch(), (int)SNAPIX_CLOCK.utcOffsetMinutes(),
+           (int)SNAPIX_CLOCK.driftPpm(),
+           snapix::chrono::timeSourceName(SNAPIX_CLOCK.source()));
   server_->send(200, "application/json", json);
 }
 

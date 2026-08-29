@@ -47,6 +47,7 @@ class SnapixWebServer {
   void handleRoot();
   void handleNotFound();
   void handleStatus();
+  void handleSetTime();
   void handleFileListData();
   void handleUpload();
   void handleUploadPost();
