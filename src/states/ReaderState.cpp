@@ -1712,18 +1712,12 @@ void ReaderState::renderCachedPage(Core& core) {
   }
 
   // Check if we need to extend cache
-  if (!ensurePageCached(core, currentSectionPage_)) {
+  const snapix::reader::PageUnavailable cacheResult = ensurePageCached(core, currentSectionPage_);
+  if (cacheResult != snapix::reader::PageUnavailable::None) {
     if (pendingEpubPageLoadActive_) {
       return;
     }
-    LOG_ERR(TAG, "Failed to load page spine=%d page=%d cache=%u pages=%u partial=%u", currentSpineIndex_,
-            currentSectionPage_, static_cast<unsigned>(pageCache_ != nullptr),
-            static_cast<unsigned>(pageCache_ ? pageCache_->pageCount() : 0),
-            static_cast<unsigned>(pageCache_ ? pageCache_->isPartial() : 0));
-    renderer_.drawCenteredText(core.settings.getReaderFontId(theme), 300, "Failed to load page", theme.primaryTextBlack,
-                               BOLD);
-    renderer_.displayBuffer();
-    needsRender_ = false;  // Prevent infinite render loop on cache failure
+    showPageUnavailable(core, theme, cacheResult);
     return;
   }
 
@@ -1734,6 +1728,15 @@ void ReaderState::renderCachedPage(Core& core) {
   readerPerfLog("reader-page-load", pageLoadMs, "(spine=%d page=%d)", currentSpineIndex_, currentSectionPage_);
 
   if (!page) {
+    // Recovery below re-renders, so a transient failure is invisible — good.
+    // A persistent one would loop silently, so surface it once the retry has
+    // already been tried and failed again.
+    if (pageLoadNullRetries_ >= 1) {
+      pageLoadNullRetries_ = 0;
+      showPageUnavailable(core, theme, snapix::reader::PageUnavailable::LoadReturnedNull);
+      return;
+    }
+    ++pageLoadNullRetries_;
     LOG_ERR(TAG, "Failed to load page, clearing cache and recovering dir structure");
     if (pageCache_) {
       pageCache_->clear();
@@ -1834,9 +1837,40 @@ void ReaderState::renderLoadedPage(Core& core, const std::shared_ptr<Page>& page
   lastIdleBackgroundKickMs_ = millis();
 }
 
-bool ReaderState::ensurePageCached(Core& core, uint16_t pageNum) {
+// Report a page we could not show. The log line always carries the full
+// detail; the on-screen text carries it too on non-release builds, because a
+// user hitting this in the field has no console and "Failed to load page"
+// tells them — and us — nothing about which of several unrelated causes fired.
+void ReaderState::showPageUnavailable(Core& core, const Theme& theme, snapix::reader::PageUnavailable reason) {
+  snapix::reader::PageUnavailableContext ctx;
+  ctx.reason = reason;
+  ctx.spineIndex = currentSpineIndex_;
+  ctx.pageNum = static_cast<uint32_t>(currentSectionPage_);
+  ctx.cachedPages = static_cast<uint32_t>(pageCache_ ? pageCache_->pageCount() : 0);
+  ctx.partial = pageCache_ && pageCache_->isPartial();
+  const reader::HeapState heap = reader::readHeapState();
+  ctx.freeHeap = static_cast<uint32_t>(heap.freeBytes);
+  ctx.largestBlock = static_cast<uint32_t>(heap.largestBlock);
+
+  char detail[160];
+  snapix::reader::describePageUnavailable(ctx, detail, sizeof(detail));
+  LOG_ERR(TAG, "page unavailable: %s", detail);
+
+  const int fontId = core.settings.getReaderFontId(theme);
+#ifdef SNAPIX_DIAGNOSTIC_UI
+  renderer_.drawCenteredText(fontId, 280, "Failed to load page", theme.primaryTextBlack, BOLD);
+  renderer_.drawCenteredText(fontId, 320, detail, theme.primaryTextBlack, REGULAR);
+#else
+  renderer_.drawCenteredText(fontId, 300, "Failed to load page", theme.primaryTextBlack, BOLD);
+#endif
+  renderer_.displayBuffer();
+  needsRender_ = false;  // Prevent infinite render loop on cache failure
+}
+
+snapix::reader::PageUnavailable ReaderState::ensurePageCached(Core& core, uint16_t pageNum) {
+  using snapix::reader::PageUnavailable;
   if (!pageCache_) {
-    return false;
+    return PageUnavailable::NoCache;
   }
 
   const reader::HeapState heap = reader::readHeapState();
@@ -1857,12 +1891,12 @@ bool ReaderState::ensurePageCached(Core& core, uint16_t pageNum) {
         startBackgroundCaching(core, "pre-extend");
       }
     }
-    return true;
+    return PageUnavailable::None;
   }
 
   if (!isPartial) {
     LOG_DBG(TAG, "Page %d not available (cache complete at %d pages)", pageNum, static_cast<int>(pageCount));
-    return false;
+    return PageUnavailable::PageOutOfRange;
   }
 
   LOG_DBG(TAG, "Extending cache for page %d", pageNum);
@@ -1871,11 +1905,11 @@ bool ReaderState::ensurePageCached(Core& core, uint16_t pageNum) {
     LOG_INF(TAG, "[ASYNC] deferring EPUB cache extend spine=%d page=%u cachedPages=%u partial=%u", currentSpineIndex_,
             static_cast<unsigned>(pageNum), static_cast<unsigned>(pageCount), static_cast<unsigned>(isPartial));
     armPendingEpubPageLoad(core, currentSpineIndex_, pageNum, false, false);
-    return false;
+    return PageUnavailable::PageOutOfRange;
   }
 
   armPendingEpubPageLoad(core, currentSpineIndex_, pageNum, false, false);
-  return false;
+  return PageUnavailable::PageOutOfRange;
 }
 
 void ReaderState::loadCacheFromDisk(Core& core) {

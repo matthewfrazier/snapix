@@ -17,6 +17,7 @@
 #include "reader/ReaderAsyncJobsController.h"
 #include "reader/ReaderCacheController.h"
 #include "reader/ReaderNavigationController.h"
+#include "reader/PageUnavailable.h"
 #include "reader/ReaderTypes.h"
 #include "State.h"
 
@@ -159,7 +160,16 @@ class ReaderState : public State {
 
   // Cache management
   static constexpr uint16_t kDefaultCacheBatchPages = 5;
-  bool ensurePageCached(Core& core, uint16_t pageNum);
+  // Returns PageUnavailable::None when the page is ready. A deferred async
+  // load also reports NoCache-free failure via pendingEpubPageLoadActive_;
+  // callers must check that before treating the result as an error.
+  snapix::reader::PageUnavailable ensurePageCached(Core& core, uint16_t pageNum);
+  // Log the failure in full and put it on screen. Diagnostic detail is shown
+  // on non-release builds only (SNAPIX_DIAGNOSTIC_UI).
+  void showPageUnavailable(Core& core, const Theme& theme, snapix::reader::PageUnavailable reason);
+  // Consecutive loadPage() nulls. The first triggers a silent cache rebuild;
+  // a second means the rebuild did not help, so report rather than loop.
+  uint8_t pageLoadNullRetries_ = 0;
   void loadCacheFromDisk(Core& core);
   void reloadCacheFromDisk(Core& core);
   void createOrExtendCache(Core& core, uint16_t batchSize = kDefaultCacheBatchPages);

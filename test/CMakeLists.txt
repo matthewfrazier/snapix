@@ -266,6 +266,16 @@ foreach(TEST_SRC ${TEST_SOURCES})
     target_include_directories(${TEST_NAME} PRIVATE
       ${PROJECT_ROOT}/src
     )
+  elseif(TEST_NAME STREQUAL "PageUnavailableTest")
+    # Header-only formatter — no production .cpp to compile in.
+    add_executable(${TEST_NAME}
+      ${TEST_SRC}
+      ${TEST_HELPERS}
+    )
+    target_include_directories(${TEST_NAME} PRIVATE
+      ${PROJECT_ROOT}/src
+      ${PROJECT_ROOT}/src/states/reader
+    )
   elseif(TEST_NAME STREQUAL "ReaderButtonDispatchTest")
     add_executable(${TEST_NAME}
       ${TEST_SRC}
