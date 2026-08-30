@@ -12,6 +12,12 @@ class SDCardManager {
   bool begin();
   void end();
   bool ready() const;
+
+  // Re-attempt detection if we are not initialized, rate-limited by
+  // SdRetryPolicy.h. Every operation below calls this instead of failing
+  // outright, so a card that was not seen at boot — or one inserted since —
+  // is picked up without a reboot. Returns true when the card is usable.
+  bool ensureReady();
   std::vector<String> listFiles(const char* path = "/", int maxFiles = 200);
   // Read the entire file at `path` into a String. Returns empty string on failure.
   String readFile(const char* path);
@@ -48,6 +54,7 @@ class SDCardManager {
   static SDCardManager instance;
 
   bool initialized = false;
+  uint32_t lastRetryMs_ = 0;
   SdFat sd;
 };
 

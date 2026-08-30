@@ -1,6 +1,7 @@
 #include "SDCardManager.h"
 
 #include <Logging.h>
+#include <SdRetryPolicy.h>
 #include <SharedSpiLock.h>
 
 #define TAG "SD"
@@ -41,9 +42,18 @@ void SDCardManager::end() {
 
 bool SDCardManager::ready() const { return initialized; }
 
+bool SDCardManager::ensureReady() {
+  if (initialized) return true;
+  const uint32_t now = millis();
+  if (!snapix::sdx::shouldRetrySd(lastRetryMs_, now)) return false;
+  lastRetryMs_ = now == 0 ? 1 : now;  // 0 means "never attempted"
+  LOG_INF(TAG, "retrying SD detection");
+  return begin();
+}
+
 std::vector<String> SDCardManager::listFiles(const char* path, const int maxFiles) {
   std::vector<String> ret;
-  if (!initialized) {
+  if (!ensureReady()) {
     LOG_ERR(TAG, "not initialized, returning empty list");
     return ret;
   }
@@ -81,7 +91,7 @@ std::vector<String> SDCardManager::listFiles(const char* path, const int maxFile
 }
 
 String SDCardManager::readFile(const char* path) {
-  if (!initialized) {
+  if (!ensureReady()) {
     LOG_ERR(TAG, "not initialized; cannot read file");
     return {""};
   }
@@ -113,7 +123,7 @@ String SDCardManager::readFile(const char* path) {
 }
 
 bool SDCardManager::readFileToStream(const char* path, Print& out, const size_t chunkSize) {
-  if (!initialized) {
+  if (!ensureReady()) {
     LOG_ERR(TAG, "SD card not initialized");
     return false;
   }
@@ -143,7 +153,7 @@ bool SDCardManager::readFileToStream(const char* path, Print& out, const size_t 
 
 size_t SDCardManager::readFileToBuffer(const char* path, char* buffer, const size_t bufferSize, const size_t maxBytes) {
   if (!buffer || bufferSize == 0) return 0;
-  if (!initialized) {
+  if (!ensureReady()) {
     LOG_ERR(TAG, "SD card not initialized");
     buffer[0] = '\0';
     return 0;
@@ -177,7 +187,7 @@ size_t SDCardManager::readFileToBuffer(const char* path, char* buffer, const siz
 }
 
 bool SDCardManager::writeFile(const char* path, const String& content) {
-  if (!initialized) {
+  if (!ensureReady()) {
     LOG_ERR(TAG, "SD card not initialized");
     return false;
   }
@@ -206,7 +216,7 @@ bool SDCardManager::writeFile(const char* path, const String& content) {
 }
 
 bool SDCardManager::ensureDirectoryExists(const char* path) {
-  if (!initialized) {
+  if (!ensureReady()) {
     LOG_ERR(TAG, "SD card not initialized");
     return false;
   }
