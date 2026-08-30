@@ -30,3 +30,6 @@ tools/reader-test/build/
 .worktrees/
 __pycache__/
 /dist/
+# xtenia harness artifacts (workspace-level; defensive)
+/.videos/
+/measurements/
