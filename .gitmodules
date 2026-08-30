@@ -1,0 +1,3 @@
+[submodule "tools/xtenia-devharness"]
+	path = tools/xtenia-devharness
+	url = https://github.com/matthewfrazier/xtenia-devharness.git
