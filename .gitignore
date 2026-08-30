@@ -20,3 +20,6 @@ tools/monitor/build/
 tools/reader-test/build/
 /monitor
 .worktrees/
+# xtenia harness artifacts (workspace-level; defensive)
+/.videos/
+/measurements/

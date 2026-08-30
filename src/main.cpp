@@ -587,6 +587,9 @@ void loop() {
       mappedInputManager.injectSyntheticRelease(_xth_btn);
     }
   }
+  // Keepalive: resetting the idle timer every loop iteration suppresses
+  // papyrix's auto-sleep so dev sessions don't drop USB-CDC mid-flow.
+  papyrix::core.input.resetIdleTimer();
 #endif
 
   inputManager.update();

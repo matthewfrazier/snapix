@@ -34,5 +34,9 @@ class MappedInputManager {
 #ifdef XTENIA_DEV_HARNESS
   mutable uint16_t synthPressed_ = 0;
   mutable uint16_t synthReleased_ = 0;
+  // Per-button level-triggered state for isPressed():
+  //   0 = idle (defer to hardware), 1 = press pending, 2 = release pending.
+  // 9 logical buttons in MappedInputManager::Button order.
+  mutable uint8_t synthState_[9] = {};
 #endif
 };
