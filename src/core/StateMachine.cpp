@@ -1,5 +1,7 @@
 #include "StateMachine.h"
 
+#include "Diagnostics.h"
+
 #include <Arduino.h>
 #include <Logging.h>
 
@@ -71,6 +73,11 @@ void StateMachine::transition(StateId next, Core& core, bool immediate) {
 
   LOG_INF(TAG, "Transition: %d -> %d%s", static_cast<int>(currentId_), static_cast<int>(next),
           immediate ? " (immediate)" : "");
+
+  // The state trail is the spine of a bug report: it is how a reader
+  // reconstructs the route into a fault they did not witness.
+  diag::record(diag::Crumb::StateEnter, static_cast<uint8_t>(next),
+               static_cast<int16_t>(currentId_));
 
   if (current_) {
     current_->exit(core);

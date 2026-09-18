@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "../core/ChordDetector.h"
 #include "../core/EventQueue.h"
 #include "../core/Result.h"
 #include "../core/Types.h"
@@ -18,6 +19,14 @@ class Input {
   // Threshold for long press detection (ms)
   static constexpr uint32_t LONG_PRESS_MS = 700;
 
+  // Hold Back+Down together to capture a diagnostic report. The pair must
+  // span ADC ladders to be readable at all (Back is on GPIO1, Down on GPIO2);
+  // two buttons on one ladder blend into a single voltage. Three seconds is
+  // long enough that no ordinary interaction reaches it.
+  static constexpr uint8_t CAPTURE_CHORD_MASK =
+      (1U << static_cast<uint8_t>(Button::Back)) | (1U << static_cast<uint8_t>(Button::Down));
+  static constexpr uint32_t CAPTURE_CHORD_MS = 3000;
+
   // Button repeat timing (ms)
   static constexpr uint32_t REPEAT_START_MS = 700;
   static constexpr uint32_t REPEAT_INTERVAL_MS = 350;
@@ -30,6 +39,13 @@ class Input {
 
   // Call each frame to check buttons and push events
   void poll();
+
+  // True once per completed capture chord; reading it clears the request.
+  bool consumeCaptureRequest() {
+    const bool requested = captureRequested_;
+    captureRequested_ = false;
+    return requested;
+  }
 
   // Time since last input activity (ms)
   uint32_t idleTimeMs() const;
@@ -53,6 +69,9 @@ class Input {
 
   // Track the debounced logical state delivered by the edge captures.
   uint8_t currButtonState_ = 0;
+
+  diag::ChordDetector captureChord_{CAPTURE_CHORD_MASK, CAPTURE_CHORD_MS};
+  bool captureRequested_ = false;
 
   // Track press start time for long press
   uint32_t pressStartMs_[7] = {};  // One per Button enum value

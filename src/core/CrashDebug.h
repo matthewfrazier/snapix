@@ -17,6 +17,11 @@ enum class CrashPhase : uint8_t {
   EpubTocRender = 7,
 };
 
+// Exposed so the diagnostics layer can decide whether the previous boot
+// ended badly enough to auto-capture a report.
+bool isAbnormalReset(esp_reset_reason_t reason);
+const char* resetReasonName(esp_reset_reason_t reason);
+
 void mark(CrashPhase phase, int16_t spine = -1, uint8_t attempt = 0);
 void clear();
 void logBootInfo(esp_reset_reason_t reason);

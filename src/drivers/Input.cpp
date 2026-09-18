@@ -85,6 +85,14 @@ void Input::poll() {
   pollAdcButtons();
   pollPowerButton();
   pollHeldButtons();
+
+  // Diagnostic capture chord. Checked after the held-button pass so it sees
+  // the settled state for this poll. Raised as a flag rather than an event:
+  // each state drains its own queue, so an event would be dropped by whichever
+  // screen happened to be up, and this must work from anywhere.
+  if (captureChord_.update(currButtonState_, millis())) {
+    captureRequested_ = true;
+  }
 }
 
 void Input::pollAdcButtons() {

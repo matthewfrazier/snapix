@@ -43,6 +43,8 @@ const char* phaseName(const CrashPhase phase) {
   return "unknown";
 }
 
+}  // namespace
+
 const char* resetReasonName(const esp_reset_reason_t reason) {
   switch (reason) {
     case ESP_RST_UNKNOWN:
@@ -95,8 +97,6 @@ bool isAbnormalReset(const esp_reset_reason_t reason) {
       return false;
   }
 }
-
-}  // namespace
 
 void mark(const CrashPhase phase, const int16_t spine, const uint8_t attempt) {
   rtcCrashMarker.magic = MAGIC;

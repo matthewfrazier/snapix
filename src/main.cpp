@@ -74,6 +74,7 @@
 // New refactored core system
 #include "core/BootMode.h"
 #include "core/CrashDebug.h"
+#include "core/Diagnostics.h"
 #include "core/Core.h"
 #include "core/StateMachine.h"
 #include "images/SnapixLogo.h"
@@ -705,6 +706,11 @@ bool earlyInit() {
     LOG_INF(TAG, "LittleFS mounted");
   }
 
+  // Breadcrumbs need flash: an abnormal previous reset auto-captures a report
+  // here, since nobody can hold a chord after a panic already rebooted them.
+  snapix::diag::begin(snapix::crashdebug::isAbnormalReset(wakeup.resetReason),
+                      snapix::crashdebug::resetReasonName(wakeup.resetReason));
+
   // v2.0.66: removed `JpegToBmpConverter::warmup()` call here.
   //
   // Warmup was added in v2.0.63 to "stabilize fragmentation" by pinning
@@ -1019,6 +1025,12 @@ void loop() {
 
   // Poll input and push events to queue
   snapix::core.input.poll();
+
+  if (snapix::core.input.consumeCaptureRequest()) {
+    snapix::diag::record(snapix::diag::Crumb::Chord);
+    const char* path = snapix::diag::capture("chord");
+    LOG_INF(TAG, "diagnostic capture: %s", path ? path : "FAILED");
+  }
 
   // Auto-sleep after inactivity
   const auto autoSleepTimeout = snapix::core.settings.getAutoSleepTimeoutMs();
