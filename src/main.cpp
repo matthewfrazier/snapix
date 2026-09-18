@@ -1026,6 +1026,11 @@ void loop() {
   // Poll input and push events to queue
   snapix::core.input.poll();
 
+  if (snapix::diag::consumeCrashReportRequest()) {
+    const char* path = snapix::diag::capture("crash");
+    LOG_ERR(TAG, "crash report: %s", path ? path : "FAILED");
+  }
+
   if (snapix::core.input.consumeCaptureRequest()) {
     snapix::diag::record(snapix::diag::Crumb::Chord);
     const char* path = snapix::diag::capture("chord");

@@ -78,6 +78,7 @@ void StateMachine::transition(StateId next, Core& core, bool immediate) {
   // reconstructs the route into a fault they did not witness.
   diag::record(diag::Crumb::StateEnter, static_cast<uint8_t>(next),
                static_cast<int16_t>(currentId_));
+  diag::setState(stateIdName(next));
 
   if (current_) {
     current_->exit(core);

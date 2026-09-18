@@ -103,6 +103,8 @@
 #define SNAPIX_SETTINGS_FILE SNAPIX_DIR "/settings.bin"
 #define SNAPIX_STATE_FILE SNAPIX_DIR "/state.bin"
 #define SNAPIX_WIFI_FILE SNAPIX_DIR "/wifi.bin"
+// Diagnostic reports (LittleFS, so they survive a failed SD card).
+#define SNAPIX_REPORTS_DIR "/reports"
 
 // Page-cache root — v2.0.60 moved to LittleFS (internal flash).  Image BMPs
 // already lived under /img/ on LittleFS since v2.0.53; the page-cache split

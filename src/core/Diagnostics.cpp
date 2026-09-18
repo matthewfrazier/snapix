@@ -1,6 +1,7 @@
 #include "Diagnostics.h"
 
 #include <Arduino.h>
+#include <CacheFs.h>
 #include <LittleFS.h>
 #include <Logging.h>
 #include <SDCardManager.h>
@@ -10,6 +11,7 @@
 
 #include "../config.h"
 #include "BugReport.h"
+#include "Core.h"
 
 #define TAG "DIAG"
 
@@ -19,14 +21,18 @@ namespace diag {
 namespace {
 
 // RTC slow memory: survives deep sleep (the device's "off") and a panic
-// reset, which is the whole point. 256 entries is 2 KB.
+// reset, which is the whole point. 256 entries is 2 KB of the ~8 KB region.
 RTC_DATA_ATTR BreadcrumbHeader rtcHeader;
 RTC_DATA_ATTR Breadcrumb rtcEntries[kBreadcrumbCapacity];
 RTC_DATA_ATTR uint32_t rtcBootCount;
 
-// Where reports land. The cache volume is shared with the page cache, so the
-// count is capped rather than left to grow.
-constexpr const char* kReportDir = "/reports";
+// Reports occupy fixed, recycled slots rather than timestamped names. Naming
+// by time meant enumerating the directory on every capture to find the oldest
+// — and each openNextFile() is a real file open (stat, lfs_file_open, and a
+// 4 KB setvbuf buffer per entry), i.e. heap churn at the exact moment the heap
+// is under suspicion. The wall clock is inside the report body anyway.
+RTC_DATA_ATTR uint8_t rtcReportSlot;
+
 constexpr uint8_t kMaxReports = 10;
 
 // Anything before the build date is not a real wall-clock time. Without this
@@ -35,46 +41,13 @@ constexpr uint8_t kMaxReports = 10;
 #define SNAPIX_BUILD_EPOCH 1735689600
 #endif
 
-struct LiveContext {
-  const char* stateName = "?";
-  const char* bookPath = nullptr;
-  int16_t spine = -1;
-  int32_t page = 0;
-  int32_t pageCount = 0;
-  const char* lastResetReason = "?";
-};
-
-LiveContext g_ctx;
+const char* g_stateName = "?";
+const char* g_lastResetReason = "?";
+bool g_crashReportPending = false;
+bool g_dirReady = false;
 char g_lastReportPath[64] = {};
 
 void fileSink(void* user, const char* text) { static_cast<File*>(user)->print(text); }
-
-// Keep only the newest kMaxReports files. Unbounded reports on a volume the
-// page cache also uses would eventually starve the reader.
-void pruneReports() {
-  File dir = LittleFS.open(kReportDir);
-  if (!dir || !dir.isDirectory()) return;
-
-  uint16_t count = 0;
-  char oldest[64] = {};
-  uint32_t oldestKey = UINT32_MAX;
-
-  File e = dir.openNextFile();
-  while (e) {
-    count++;
-    const uint32_t key = static_cast<uint32_t>(strtoul(e.name(), nullptr, 10));
-    if (key < oldestKey) {
-      oldestKey = key;
-      snprintf(oldest, sizeof(oldest), "%s/%s", kReportDir, e.name());
-    }
-    e = dir.openNextFile();
-  }
-  dir.close();
-
-  if (count > kMaxReports && oldest[0]) {
-    LittleFS.remove(oldest);
-  }
-}
 
 }  // namespace
 
@@ -85,54 +58,46 @@ BreadcrumbRing& ring() {
 
 void record(Crumb type, uint8_t a, int16_t b) { ring().push(millis(), type, a, b); }
 
-void setState(const char* stateName) { g_ctx.stateName = stateName ? stateName : "?"; }
+void setState(const char* stateName) { g_stateName = stateName ? stateName : "?"; }
 
-void setBook(const char* bookPath, int16_t spine) {
-  g_ctx.bookPath = bookPath;
-  g_ctx.spine = spine;
-}
-
-void setPage(int32_t page, int32_t pageCount) {
-  g_ctx.page = page;
-  g_ctx.pageCount = pageCount;
+bool consumeCrashReportRequest() {
+  const bool pending = g_crashReportPending;
+  g_crashReportPending = false;
+  return pending;
 }
 
 void begin(bool previousResetAbnormal, const char* resetReasonName) {
   rtcBootCount++;
-  g_ctx.lastResetReason = resetReasonName ? resetReasonName : "?";
+  g_lastResetReason = resetReasonName ? resetReasonName : "?";
+
+  // cache_fs owns the recursive-mkdir logic; LittleFS::mkdir is not recursive.
+  g_dirReady = cache_fs::ensureFlashDir(SNAPIX_REPORTS_DIR);
+  if (!g_dirReady) {
+    LOG_ERR(TAG, "cannot create %s", SNAPIX_REPORTS_DIR);
+  }
 
   BreadcrumbRing& r = ring();
-  const bool carriedOver = r.adopted();
-
   LOG_INF(TAG, "breadcrumbs %s: %u entries, %lu dropped, boot #%lu",
-          carriedOver ? "carried over" : "initialised", static_cast<unsigned>(r.size()),
+          r.adopted() ? "carried over" : "initialised", static_cast<unsigned>(r.size()),
           static_cast<unsigned long>(r.dropped()), static_cast<unsigned long>(rtcBootCount));
 
-  // Capture BEFORE adding this boot's own crumb, so the report shows the trail
-  // that led to the fault rather than the recovery from it.
-  if (previousResetAbnormal && carriedOver && r.size() > 0) {
-    const char* path = capture("crash");
-    LOG_ERR(TAG, "abnormal reset (%s); report %s", g_ctx.lastResetReason,
-            path ? path : "NOT WRITTEN");
-    r.clear();
+  // Only ask for the report; the main loop writes it once the UI is up.
+  g_crashReportPending = previousResetAbnormal && r.size() > 0;
+  if (g_crashReportPending) {
+    LOG_ERR(TAG, "abnormal reset (%s); report pending", g_lastResetReason);
   }
 
   record(Crumb::Boot, 0, static_cast<int16_t>(rtcBootCount));
 }
 
 const char* capture(const char* trigger) {
-  if (!LittleFS.exists(kReportDir) && !LittleFS.mkdir(kReportDir)) {
-    LOG_ERR(TAG, "cannot create %s", kReportDir);
+  if (!g_dirReady && !(g_dirReady = cache_fs::ensureFlashDir(SNAPIX_REPORTS_DIR))) {
     return nullptr;
   }
 
-  const int64_t now = static_cast<int64_t>(time(nullptr));
-  const bool clockSet = now > static_cast<int64_t>(SNAPIX_BUILD_EPOCH);
-
-  // Name by wall clock when we have one, else by uptime; either way the
-  // leading number sorts oldest-first for pruning.
-  snprintf(g_lastReportPath, sizeof(g_lastReportPath), "%s/%lu.txt", kReportDir,
-           static_cast<unsigned long>(clockSet ? now : millis() / 1000));
+  snprintf(g_lastReportPath, sizeof(g_lastReportPath), SNAPIX_REPORTS_DIR "/%u.txt",
+           static_cast<unsigned>(rtcReportSlot));
+  rtcReportSlot = static_cast<uint8_t>((rtcReportSlot + 1) % kMaxReports);
 
   File f = LittleFS.open(g_lastReportPath, "w");
   if (!f) {
@@ -140,29 +105,29 @@ const char* capture(const char* trigger) {
     return nullptr;
   }
 
+  const int64_t now = static_cast<int64_t>(time(nullptr));
+
   ReportContext ctx{};
   ctx.version = SNAPIX_VERSION;
   ctx.trigger = trigger;
-  ctx.resetReason = g_ctx.lastResetReason;
+  ctx.resetReason = g_lastResetReason;
   ctx.uptimeMs = millis();
   ctx.bootCount = rtcBootCount;
-  ctx.epoch = clockSet ? now : 0;
-  ctx.tzMinutes = 0;
-  ctx.heapFree = ESP.getFreeHeap();
+  ctx.epoch = now > static_cast<int64_t>(SNAPIX_BUILD_EPOCH) ? now : 0;
+  // Same cap mask the reader gates on (ReaderSupport::readHeapState), so these
+  // numbers can be compared against its isHeapCritical/isHeapTight logging.
+  ctx.heapFree = heap_caps_get_free_size(MALLOC_CAP_8BIT);
   ctx.heapLargest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
   ctx.heapMinFree = ESP.getMinFreeHeap();
   ctx.sdPresent = SdMan.ready();
-  ctx.sdHz = 0;
-  ctx.stateName = g_ctx.stateName;
-  ctx.bookPath = g_ctx.bookPath;
-  ctx.spine = g_ctx.spine;
-  ctx.page = g_ctx.page;
-  ctx.pageCount = g_ctx.pageCount;
+  ctx.stateName = g_stateName;
+  // Read at capture time rather than shadowed: settings already track this and
+  // a mirrored copy only introduces a way for it to go stale.
+  ctx.bookPath = core.settings.lastBookPath[0] ? core.settings.lastBookPath : nullptr;
 
   writeReport(ctx, ring(), millis(), fileSink, &f);
   f.close();
 
-  pruneReports();
   LOG_INF(TAG, "wrote %s", g_lastReportPath);
   return g_lastReportPath;
 }

@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <Logging.h>
 
+#include "Diagnostics.h"
+
 #define TAG "CRASHDBG"
 
 namespace snapix::crashdebug {
@@ -99,6 +101,11 @@ bool isAbnormalReset(const esp_reset_reason_t reason) {
 }
 
 void mark(const CrashPhase phase, const int16_t spine, const uint8_t attempt) {
+  // Also drop a breadcrumb: the marker holds one slot and logBootInfo() clears
+  // it early in boot, well before a crash report gets written, so the ring is
+  // the only copy that survives to reach the report — with its run-up.
+  diag::record(diag::Crumb::Phase, static_cast<uint8_t>(phase), spine);
+
   rtcCrashMarker.magic = MAGIC;
   rtcCrashMarker.phase = static_cast<uint8_t>(phase);
   rtcCrashMarker.spine = spine;

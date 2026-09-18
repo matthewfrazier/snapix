@@ -90,7 +90,7 @@ class Input {
   uint32_t lastReportedAdcEdgeDrops_ = 0;
 
   void pollAdcButtons();
-  void pollHeldButtons();
+  void pollHeldButtons(uint32_t now);
   void processAdcButtonEdge(Button btn, bool pressed, uint32_t timestampMs);
   bool logicalButtonForPhysical(uint8_t physicalButton, Button& logicalButton) const;
   void reconcileAdcState();

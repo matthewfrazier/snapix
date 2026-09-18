@@ -55,7 +55,7 @@ int main() {
     Breadcrumb entries[kCap]{};
     BreadcrumbRing ring(hdr, entries, kCap);
     for (uint32_t i = 1; i <= 6; ++i) {
-      ring.push(i * 10, Crumb::PageTurn, static_cast<uint8_t>(i), static_cast<int16_t>(i));
+      ring.push(i * 10, Crumb::StateEnter, static_cast<uint8_t>(i), static_cast<int16_t>(i));
     }
 
     runner.expectEq<uint16_t>(kCap, ring.size(), "size saturates at capacity");
@@ -69,7 +69,7 @@ int main() {
     BreadcrumbHeader hdr{};
     Breadcrumb entries[kCap]{};
     BreadcrumbRing ring(hdr, entries, kCap);
-    ring.push(1, Crumb::BookOpen, 0, -1);
+    ring.push(1, Crumb::Phase, 0, -1);
     runner.expectEq<int16_t>(-1, ring.at(0).b, "negative payload survives");
   }
 
@@ -80,8 +80,8 @@ int main() {
     Breadcrumb entries[kCap]{};
     {
       BreadcrumbRing first(hdr, entries, kCap);
-      first.push(11, Crumb::Error, 7, 70);
-      first.push(22, Crumb::SdEvent, 8, 80);
+      first.push(11, Crumb::Phase, 7, 70);
+      first.push(22, Crumb::Phase, 8, 80);
     }
     BreadcrumbRing second(hdr, entries, kCap);
     runner.expectTrue(second.adopted(), "an initialised store is adopted on reconstruction");

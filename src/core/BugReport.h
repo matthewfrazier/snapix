@@ -11,6 +11,7 @@
 #pragma once
 
 #include <cinttypes>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -28,101 +29,80 @@ struct ReportContext {
   const char* resetReason;  // reason for the PREVIOUS boot
   uint32_t uptimeMs;
   uint32_t bootCount;
-  int64_t epoch;  // 0 when the clock was never set
-  int16_t tzMinutes;
+  int64_t epoch;  // UTC; 0 when the clock was never set
   uint32_t heapFree;
   uint32_t heapLargest;
   uint32_t heapMinFree;
   bool sdPresent;
-  uint32_t sdHz;
   const char* stateName;
-  const char* bookPath;  // null when no book is open
-  int16_t spine;
-  int32_t page;
-  int32_t pageCount;
+  const char* bookPath;  // null when no book has been opened
 };
 
 using ReportSink = void (*)(void* user, const char* text);
 
 inline const char* orElse(const char* s, const char* fallback) { return s ? s : fallback; }
 
+// Format one line and hand it to the sink. Owning the buffer here keeps a
+// snprintf from drifting away from the sink call that emits it.
+inline void emit(ReportSink sink, void* user, const char* fmt, ...)
+    __attribute__((format(printf, 3, 4)));
+
+inline void emit(ReportSink sink, void* user, const char* fmt, ...) {
+  char line[192];  // the book line carries a full path
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(line, sizeof(line), fmt, args);
+  va_end(args);
+  sink(user, line);
+}
+
 inline void writeReport(const ReportContext& ctx, const BreadcrumbRing& ring, uint32_t nowMs,
                         ReportSink sink, void* user) {
-  char line[192];
-
   sink(user, "snapix bug report\n");
-
-  snprintf(line, sizeof(line), "trigger %s\nfirmware %s\n", orElse(ctx.trigger, "?"),
-           orElse(ctx.version, "?"));
-  sink(user, line);
+  emit(sink, user, "trigger %s\nfirmware %s\n", orElse(ctx.trigger, "?"),
+       orElse(ctx.version, "?"));
 
   // A clock that was never set must not render as 1970; that reads as a real
   // timestamp and silently misdates the whole report.
   if (ctx.epoch > 0) {
-    const time_t local = static_cast<time_t>(ctx.epoch) + ctx.tzMinutes * 60;
+    const time_t utc = static_cast<time_t>(ctx.epoch);
     tm tmv{};
 #if defined(_WIN32)
-    gmtime_s(&tmv, &local);
+    gmtime_s(&tmv, &utc);
 #else
-    gmtime_r(&local, &tmv);
+    gmtime_r(&utc, &tmv);
 #endif
-    snprintf(line, sizeof(line), "captured %04d-%02d-%02d %02d:%02d:%02d (utc%+d min)\n",
-             tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec,
-             static_cast<int>(ctx.tzMinutes));
+    emit(sink, user, "captured %04d-%02d-%02d %02d:%02d:%02d utc\n", tmv.tm_year + 1900,
+         tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
   } else {
-    snprintf(line, sizeof(line), "captured at uptime %" PRIu32 " ms, wall clock unset\n",
-             ctx.uptimeMs);
+    emit(sink, user, "captured at uptime %" PRIu32 " ms, wall clock unset\n", ctx.uptimeMs);
   }
-  sink(user, line);
 
-  snprintf(line, sizeof(line), "uptime %" PRIu32 " ms  boot #%" PRIu32 "  last reset %s\n",
-           ctx.uptimeMs, ctx.bootCount, orElse(ctx.resetReason, "?"));
-  sink(user, line);
+  emit(sink, user, "uptime %" PRIu32 " ms  boot #%" PRIu32 "  last reset %s\n", ctx.uptimeMs,
+       ctx.bootCount, orElse(ctx.resetReason, "?"));
 
   // Largest-free matters more than free: the layout guard tests contiguity,
   // so a healthy total with a fragmented heap still fails to render a page.
-  snprintf(line, sizeof(line),
-           "heap free %" PRIu32 "  largest %" PRIu32 "  min free seen %" PRIu32 "\n", ctx.heapFree,
-           ctx.heapLargest, ctx.heapMinFree);
-  sink(user, line);
+  // These are read with the same cap mask the reader gates on, so the numbers
+  // are comparable to its isHeapCritical/isHeapTight logging.
+  emit(sink, user, "heap free %" PRIu32 "  largest %" PRIu32 "  min free seen %" PRIu32 "\n",
+       ctx.heapFree, ctx.heapLargest, ctx.heapMinFree);
 
-  // The negotiated SPI clock is not always known. Printing a confident
-  // "0 Hz" reads as a real measurement and points at the wrong fault.
-  if (ctx.sdPresent && ctx.sdHz > 0) {
-    snprintf(line, sizeof(line), "sd present at %" PRIu32 " Hz\n", ctx.sdHz);
-  } else if (ctx.sdPresent) {
-    snprintf(line, sizeof(line), "sd present, clock unknown\n");
-  } else {
-    snprintf(line, sizeof(line), "sd absent\n");
-  }
-  sink(user, line);
+  sink(user, ctx.sdPresent ? "sd present\n" : "sd absent\n");
+  emit(sink, user, "state %s\n", orElse(ctx.stateName, "?"));
+  emit(sink, user, "book %s\n", orElse(ctx.bookPath, "none"));
 
-  snprintf(line, sizeof(line), "state %s\n", orElse(ctx.stateName, "?"));
-  sink(user, line);
-
-  if (ctx.bookPath && ctx.spine >= 0) {
-    snprintf(line, sizeof(line), "book %s  spine %d  page %d/%d\n", ctx.bookPath,
-             static_cast<int>(ctx.spine), static_cast<int>(ctx.page),
-             static_cast<int>(ctx.pageCount));
-  } else {
-    snprintf(line, sizeof(line), "book none\n");
-  }
-  sink(user, line);
-
-  snprintf(line, sizeof(line), "\nbreadcrumbs %u of %u, %" PRIu32 " dropped\n",
-           static_cast<unsigned>(ring.size()), static_cast<unsigned>(ring.capacity()),
-           ring.dropped());
-  sink(user, line);
+  emit(sink, user, "\nbreadcrumbs %u of %u, %" PRIu32 " dropped\n",
+       static_cast<unsigned>(ring.size()), static_cast<unsigned>(ring.capacity()), ring.dropped());
 
   // Ages relative to the capture, oldest first, so the trail runs downhill
   // into the fault. Unsigned subtraction carries the millis() wrap.
   for (uint16_t i = 0; i < ring.size(); ++i) {
     const Breadcrumb& c = ring.at(i);
     const uint32_t ageMs = static_cast<uint32_t>(nowMs - c.ms);
-    snprintf(line, sizeof(line), "  -%" PRIu32 ".%03" PRIu32 " %s a=%u b=%d\n", ageMs / 1000,
-             ageMs % 1000, crumbName(static_cast<Crumb>(c.type)), static_cast<unsigned>(c.a),
-             static_cast<int>(c.b));
-    sink(user, line);
+    emit(sink, user, "  -%" PRIu32 ".%03" PRIu32 " %s a=%u b=%d\n", ageMs / 1000, ageMs % 1000,
+         crumbName(static_cast<Crumb>(c.type)), static_cast<unsigned>(c.a),
+         static_cast<int>(c.b));
   }
 }
 

@@ -22,18 +22,13 @@ namespace snapix {
 namespace diag {
 
 // What happened. Kept deliberately coarse: these are breadcrumbs, not a log.
+// Each variant is added by the commit that records it — a payload contract
+// with no producer is a contract with nobody.
 enum class Crumb : uint8_t {
   None = 0,
-  Boot,        // a=reset reason, b=boot count
-  StateEnter,  // a=state id
-  BookOpen,    // b=spine index
-  PageTurn,    // a=direction, b=page number
-  HeapLow,     // b=largest free block / 64
-  SdEvent,     // a=0 lost, 1 detected, 2 retry
-  Error,       // a=error code, b=detail
-  CacheFail,   // b=section index
-  Wifi,        // a=0 down, 1 up, b=disconnect reason
-  Sleep,       // a=0 entering, 1 woke
+  Boot,        // b=boot count
+  StateEnter,  // a=state entered, b=state left
+  Phase,       // a=CrashPhase, b=spine index (see CrashDebug)
   Chord,       // the capture chord fired
 };
 
@@ -66,14 +61,7 @@ inline const char* crumbName(Crumb c) {
     case Crumb::None: return "none";
     case Crumb::Boot: return "boot";
     case Crumb::StateEnter: return "state";
-    case Crumb::BookOpen: return "book";
-    case Crumb::PageTurn: return "page";
-    case Crumb::HeapLow: return "heap";
-    case Crumb::SdEvent: return "sd";
-    case Crumb::Error: return "err";
-    case Crumb::CacheFail: return "cachefail";
-    case Crumb::Wifi: return "wifi";
-    case Crumb::Sleep: return "sleep";
+    case Crumb::Phase: return "phase";
     case Crumb::Chord: return "chord";
   }
   return "?";

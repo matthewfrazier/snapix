@@ -41,6 +41,24 @@ enum class StateId : uint8_t {
   Sleep,
 };
 
+// Human-readable screen name. Lives beside the enum so anything that reports
+// device state (diagnostics, logs) decodes it the same way.
+inline const char* stateIdName(StateId id) {
+  switch (id) {
+    case StateId::Startup: return "Startup";
+    case StateId::Home: return "Home";
+    case StateId::FileList: return "FileList";
+    case StateId::Reader: return "Reader";
+    case StateId::Settings: return "Settings";
+    case StateId::Network: return "Network";
+    case StateId::CalibreSync: return "CalibreSync";
+    case StateId::AppLauncher: return "AppLauncher";
+    case StateId::Error: return "Error";
+    case StateId::Sleep: return "Sleep";
+  }
+  return "?";
+}
+
 // Sync operation mode
 enum class SyncMode : uint8_t {
   None,

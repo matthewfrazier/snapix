@@ -82,15 +82,19 @@ void Input::poll() {
   // particular, a release captured during a long render must clear the held
   // state before repeat generation, otherwise a short click can become a
   // false chapter jump and its later release can look "eaten".
+  const uint32_t now = millis();
+
   pollAdcButtons();
   pollPowerButton();
-  pollHeldButtons();
+  pollHeldButtons(now);
 
   // Diagnostic capture chord. Checked after the held-button pass so it sees
-  // the settled state for this poll. Raised as a flag rather than an event:
-  // each state drains its own queue, so an event would be dropped by whichever
-  // screen happened to be up, and this must work from anywhere.
-  if (captureChord_.update(currButtonState_, millis())) {
+  // the settled state for this poll. Raised as a flag rather than an Event:
+  // there is one shared queue, and whichever state is up drains it and
+  // silently drops what its switch does not name — so an event would be eaten
+  // by the current screen. Every other device-global concern (auto-sleep,
+  // power-hold, USB presence) is polled from loop() for the same reason.
+  if (captureChord_.update(currButtonState_, now)) {
     captureRequested_ = true;
   }
 }
@@ -128,8 +132,7 @@ void Input::pollAdcButtons() {
   }
 }
 
-void Input::pollHeldButtons() {
-  const uint32_t now = millis();
+void Input::pollHeldButtons(const uint32_t now) {
   static constexpr MappedInputManager::Button mappedButtons[] = {
       MappedInputManager::Button::Up,      MappedInputManager::Button::Down,
       MappedInputManager::Button::Left,    MappedInputManager::Button::Right,

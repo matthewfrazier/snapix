@@ -35,8 +35,8 @@ class ChordDetector {
     }
 
     if (!holding_) {
+      // fired_ is already false: every path that clears holding_ clears it too.
       holding_ = true;
-      fired_ = false;
       startMs_ = nowMs;
       return false;
     }
@@ -69,8 +69,6 @@ class ChordDetector {
   uint32_t heldMs(uint32_t nowMs) const {
     return holding_ ? static_cast<uint32_t>(nowMs - startMs_) : 0;
   }
-
-  uint32_t holdMs() const { return holdMs_; }
 
  private:
   uint8_t mask_;
